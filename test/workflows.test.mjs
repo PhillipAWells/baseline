@@ -12,6 +12,12 @@ const WORKFLOWS = new URL('../.github/workflows/', import.meta.url);
 // A local reference, or a major version tag, so that updates apply as released.
 const ALLOWED = /^(\.\/\S+|[^\s@]+@v\d+)$/;
 
+// Git exports variables such as GIT_DIR to hooks, which run these tests: with
+// them, a test would read and write the real repository.
+for (const key of Object.keys(process.env)) {
+  if (/^GIT_/i.test(key)) delete process.env[key];
+}
+
 describe('workflows', () => {
   test('use every third-party action by its major version tag', () => {
     const references = readdirSync(WORKFLOWS)
@@ -307,7 +313,7 @@ describe('project-release.yml scripts', () => {
     writeFileSync(join(root, 'cliff.toml'), '');
     mkdirSync(join(root, 'sub'));
     const env = {
-      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key))),
+      ...process.env,
       GIT_CONFIG_GLOBAL: gitConfig,
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_AUTHOR_NAME: 'Test',

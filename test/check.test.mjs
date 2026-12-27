@@ -88,6 +88,40 @@ function run(root, script = 'scripts/check.sh', { env = {}, cwd = root, stubs } 
   return { status: result.status, stdout: result.stdout, stderr: result.stderr, fails };
 }
 
+describe('pre-push', () => {
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, env: baseEnv, encoding: 'utf8' }).trim();
+
+  it('checks the tree of the pushing worktree and keeps Git variables from the checks', () => {
+    const main = mkdtempSync(join(scratch, 'h-'));
+    const linked = join(mkdtempSync(join(scratch, 'h-')), 'linked');
+    mkdirSync(join(main, '.githooks'));
+    copyFileSync(join(repo, 'shared/common/.githooks/pre-push'), join(main, '.githooks/pre-push'));
+    // Stands in for check.sh: it lists the Git variables it was given.
+    write(main, 'scripts/check.sh', 'env | sed -n "s/^\\(GIT_[A-Z_]*\\)=.*/\\1/p"\n');
+    git(main, 'init', '--quiet');
+    git(main, 'add', '--', '.githooks', 'scripts');
+    git(main, 'commit', '--quiet', '-m', 'chore: init');
+    git(main, 'worktree', 'add', '--quiet', '--detach', linked);
+
+    // As Git runs a hook of a linked worktree.
+    const gitDir = git(linked, 'rev-parse', '--absolute-git-dir');
+    const env = { GIT_DIR: gitDir, GIT_INDEX_FILE: join(gitDir, 'index'), GIT_PREFIX: '' };
+    const local = git(main, 'rev-parse', '--local-env-vars').split('\n');
+
+    const result = run(linked, '.githooks/pre-push', { env });
+    assert.equal(result.status, 0, result.stderr);
+    const given = result.stdout.split('\n').filter(Boolean);
+    assert.ok(given.includes('GIT_CONFIG_NOSYSTEM'), result.stdout);
+    assert.deepEqual(given.filter((name) => local.includes(name)), []);
+
+    // The status check runs while Git still points at the worktree.
+    write(linked, 'new.txt', 'x\n');
+    const dirty = run(main, '.githooks/pre-push', { env: { ...env, GIT_WORK_TREE: linked }, cwd: linked });
+    assert.equal(dirty.status, 1);
+    assert.match(dirty.stderr, /not clean:\n\?\? new\.txt/);
+  });
+});
+
 function passes(root, options) {
   const result = run(root, 'scripts/check.sh', options);
   assert.equal(result.status, 0, result.stderr);
