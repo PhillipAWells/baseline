@@ -214,7 +214,8 @@ describe('manifest', () => {
           'shared/common/gitignore',
           ...types.map((type) => `shared/${type}/gitignore`),
         ]);
-        assert.equal(byPath.get('CLAUDE.md').seed, 'shared/seed/CLAUDE.seed.md');
+        const claudeSeed = visibility === 'public' ? 'CLAUDE.seed.public.md' : 'CLAUDE.seed.md';
+        assert.equal(byPath.get('CLAUDE.md').seed, `shared/seed/${claudeSeed}`);
         assert.equal(byPath.get('GEMINI.md').seed, null);
         assert.equal(byPath.get('LICENSE').category, 'seed');
         assert.equal(byPath.get('LICENSE').seed, null);
@@ -224,6 +225,14 @@ describe('manifest', () => {
       });
     }
   }
+
+  test('only private projects seed a memory line in CLAUDE.md', () => {
+    const seed = (name) =>
+      readFileSync(new URL(`../shared/seed/${name}`, import.meta.url), 'utf8').replaceAll('\r', '');
+    const markers = '<!-- >>> baseline -->\n<!-- <<< baseline -->\n';
+    assert.equal(seed('CLAUDE.seed.public.md'), markers);
+    assert.equal(seed('CLAUDE.seed.md'), `${markers}\nMemory workspace: @@name@@\n`);
+  });
 
   test('unmanaged paths are removed', () => {
     const selected = selectEntries(real, config({ unmanaged: ['AGENTS.md'] }));
