@@ -66,10 +66,11 @@ function planPath(path, file, entry, text) {
     current = currentHash(text, category, markers);
   } catch (error) {
     if (!(error instanceof BaselineError)) throw error;
-    // Malformed block: repairing it replaces the whole file.
+    // Malformed block: repairing it replaces the whole file. Without a new block there is
+    // nothing to repair it with, and deleting it would lose the project's own lines.
     return file
       ? action('update', writeBlock(file.initial, file.content, markers), true)
-      : action('delete', null, true);
+      : action('refuse', null, true);
   }
 
   // An untouched whole file that becomes a block file is replaced, not kept below the block.

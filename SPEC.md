@@ -18,7 +18,7 @@ Planned sections record the approved design. They are made exact when their iter
 - Git repositories use the SHA-1 object format.
 - All synced files are UTF-8 text.
 - The tool runs on Windows and Linux. Hooks and check scripts are POSIX `sh` (Git Bash on Windows).
-- All paths in `manifest.json`, `.baseline.json` and `baseline.lock` are repository-relative with forward slashes.
+- All paths in `manifest.json` (`dest`, `source`), `.baseline.json` (`unmanaged`) and `baseline.lock` are repository-relative with forward slashes: no leading `/` or drive letter, no backslash, and no empty, `.` or `..` segment. Any other path is invalid (exit 2).
 
 ```text
 manifest.json              what is synced, from where, to where
@@ -126,6 +126,7 @@ commit 0123456789abcdef0123456789abcdef01234567
 - `version` and `commit` appear exactly once, before the first entry.
 - Entry: `^[0-9a-f]{40} (verbatim|block|template) (.+)$`. The path is the rest of the line.
 - Entries are sorted by path (code-unit order). `seed` and `unmanaged` paths are not listed.
+- A path listed twice, or one that is not repository-relative (section 1), makes the lock invalid (exit 2).
 
 **Hash:** the Git blob ID of the content with every CR byte removed. The content is the whole file, or for `block` the block including both marker lines, each ending in LF. The two implementations must agree:
 
@@ -233,9 +234,9 @@ For each path that is in the new release's output or in the current lock, with `
 | `current` equals `old` | Update, or delete when `new` is absent |
 | Otherwise | **Conflict**: the file was hand-edited or existed before adoption |
 
-A malformed block counts as a conflict. A `seed`-only file is created when missing and never conflicts.
+A malformed block counts as a conflict. A malformed block in a file that the release removes (`new` absent) is refused: nothing is written and the exit code is 1, **also with `--force`**, because deleting the file would lose the project's own lines. The user repairs or deletes it by hand. A `seed`-only file is created when missing and never conflicts.
 
-Without `--force`, any conflict means nothing is written, each conflicting path is printed with a unified diff (`git diff --no-index`) and the exit code is 1. With `--force`, conflicts are overwritten or deleted. Repairing a malformed block with `--force` replaces the whole file (from its seed, if any).
+Without `--force`, any conflict means nothing is written, each conflicting path is printed with a unified diff (`git diff --no-index`) and the exit code is 1. With `--force`, all other conflicts are overwritten or deleted. Repairing a malformed block with `--force` replaces the whole file (from its seed, if any).
 
 After writing, every `executable` file gets the executable bit: `git add --chmod=+x -- <path>`, plus a filesystem `chmod 755` outside Windows.
 
@@ -246,7 +247,9 @@ init <path> [--repo <owner/name>] [--type node|rust]... [--visibility public|pri
      [--unmanaged <path>]... [--to vX.Y.Z] [--force]
 ```
 
-- `<path>` must be the root of a Git working tree.
+- `<path>` must be the root of a Git working tree (exit 2 otherwise).
+- `--to` must name an existing release tag (exit 2 otherwise); this also applies to `sync`.
+- With only `baseline.lock`, it is used as the current lock of section 10.1.
 - With both `.baseline.json` and `baseline.lock` present, it exits 2 and says to use `sync`.
 - With only `.baseline.json`, that config is used and the config options are rejected.
 - Otherwise `--visibility` is required, `--type` may repeat (default none), and `--repo` defaults to the slug parsed from the `origin` URL (`https://github.com/o/n[.git]` or `git@github.com:o/n[.git]`).
@@ -261,11 +264,11 @@ When adopting a project with an existing `CLAUDE.md`, move its agent-neutral ins
 sync <path> [--to vX.Y.Z] [--force] [--in-place] [--worktree-root <dir>]
 ```
 
-- Requires an adopted project (exit 2 otherwise). `--to` may name an older version to roll back.
+- `<path>` must be the root of a Git working tree. Requires an adopted project (exit 2 otherwise). `--to` may name an older version to roll back.
 - Default mode:
-  1. Fetch `origin` in the project unless `--no-fetch`. If `origin/dev` exists and is not an ancestor of `dev`, exit 1.
+  1. Fetch `origin` in the project unless `--no-fetch`; a failed fetch prints a warning and continues. A local `dev` branch is required, and if `origin/dev` exists and is not an ancestor of `dev`, exit 1.
   2. Create branch `feature/baseline-<version>` from `dev` in a worktree at `<root>/<main worktree directory name>/feature/baseline-<version>`. `<root>` defaults to `.worktrees` beside the main worktree. An existing branch or path is an error.
-- `--in-place`: use the working tree at `<path>`. It must be clean, on a branch other than `main` or `dev`.
+- `--in-place`: use the working tree at `<path>`. It must be clean, on a branch other than `main` or `dev`. `--worktree-root` cannot be combined with it (exit 2).
 - If the lock version equals the target version and `status` reports no state, or applying produces no change, remove the worktree and branch created by this run and exit 0. A target older than the lock version is applied, not treated as current.
 - On conflict, remove the worktree and branch created by this run and exit 1.
 - Otherwise write the files and lock, stage the changed paths by name, run `sh scripts/check.sh` in that tree, then commit `chore(baseline): sync <version>`. If the check fails, leave the tree uncommitted, print its path and exit 1. Hooks are never skipped.
@@ -350,14 +353,14 @@ ES modules, named exports only. `read` is `(path) => string | null`, reading a p
 ### `scripts/lib/plan.mjs`
 
 - `loadExpected({ source, commit, version, config, year }) -> { version, commit, files }`, where each file is `{ path, category, content, initial, hash, executable }`. `content` is the file text, or for `block` the block with markers. `initial` is the rendered seed of a `block` file, else `null`. `hash` is `null` for `seed`. Manifest and sources are read from `commit`.
-- `planChanges({ expected, lock, unmanaged, read }) -> [{ path, category, op, content, executable, conflict }]` implementing section 10.1. `lock` may be `null`. `op` is `create`, `update` or `delete`; unchanged files yield no action. `content` is the full new file text (block already merged) or `null` for `delete`.
+- `planChanges({ expected, lock, unmanaged, read }) -> [{ path, category, op, content, executable, conflict }]` implementing section 10.1. `lock` may be `null`. `op` is `create`, `update`, `delete` or `refuse`; unchanged files yield no action. `content` is the full new file text (block already merged) or `null` for `delete` and `refuse`. A `refuse` action has `conflict: true` and must never be applied.
 - `nextLock(expected) -> Lock`
 - `findModified(lock, read) -> string[]`
 - `findStale(lock, expected) -> string[]`: paths whose `(hash, category, path)` differ between `lock` and `nextLock(expected)`.
 
 ### Command modules
 
-`scripts/lib/init.mjs`, `sync.mjs` and `status.mjs` each export `options` (a `node:util` `parseArgs` option map for their own options) and `async run(positionals, values) -> number` (the exit code). `status.mjs` also exports `evaluate({ project, source, latest })` returning the `--json` object. `scripts/baseline.mjs` parses arguments, dispatches, and turns a `BaselineError` into its message and exit code.
+`scripts/lib/init.mjs`, `sync.mjs` and `status.mjs` each export `options` (a `node:util` `parseArgs` option map for their own options) and `async run(positionals, values) -> number` (the exit code). `status.mjs` also exports `evaluate({ project, source, latest })` returning the `--json` object. They also hold the helpers the commands share. `scripts/baseline.mjs` parses arguments, dispatches, and turns a `BaselineError` into its message and exit code.
 
 ## 12. Check scripts
 
@@ -420,10 +423,10 @@ Fails when the working tree is not clean, then runs `scripts/check.sh`. Each clo
 | `shared/common/docs/CONVENTIONS.md` | The detail of section 16 |
 | `shared/common/editorconfig` | LF, UTF-8, 2 spaces; 4 spaces for `*.rs`; no trailing-space trimming in Markdown |
 | `shared/common/gitattributes` | `* text=auto eol=lf` (block body) |
-| `shared/common/gitignore` | Editor, OS, `.env*`, logs, `git-cliff/` (block body) |
+| `shared/common/gitignore` | Editor, OS, `.env*` except `.env.example`, logs, `git-cliff/` (block body) |
 | `shared/node/gitignore` | `node_modules/`, build and coverage output, `*.tsbuildinfo`, Nx caches, Yarn Berry state (keeping `.yarn/patches`, `plugins`, `releases`, `sdks`, `versions`) |
 | `shared/rust/gitignore` | `target/` |
-| `shared/common/cliff.toml` | git-cliff config; no contributor or thank-you sections; a `Dependencies` group for `chore(deps)` and `build(deps)` placed before the skip rule; `@name` and `@scope/name` wrapped in backticks so release notes mention no GitHub users |
+| `shared/common/cliff.toml` | git-cliff config; no contributor or thank-you sections; a `Dependencies` group for `chore(deps)`, `build(deps)`, `chore(deps-dev)` and `build(deps-dev)` placed before the skip rule; `@name` and `@scope/name` wrapped in backticks so release notes mention no GitHub users |
 | `shared/templates/SECURITY.md` | Latest release supported; private vulnerability reporting link for `@@repo@@` |
 | `shared/seed/README.public.md` | Title, description, badges (native workflow badges plus shields.io), installation, usage, license |
 | `shared/seed/README.private.md` | Same sections; native workflow badges and static badges only |
@@ -571,7 +574,6 @@ Shared TypeScript and lint presets; asserting `Cargo.toml` fields; container reg
 - OIDC and provenance with `npm publish <tarball>` from a separate job.
 - npm refusing an implicit `latest` for an older version, and provenance needing a matching `repository` field.
 - git-cliff output for dev tags, and its postprocessor wrapping `@` names.
-- That Git for Windows' `sh.exe`, started outside Git Bash, puts `awk`, `tr` and `mktemp` on `PATH`.
 - Junie and Air handling of nested instruction files, imports and size limits; Cursor's official behaviour (section 9).
 
 ## 19. Failure handling

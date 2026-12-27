@@ -605,8 +605,12 @@ describe('git and plan', () => {
       assert.equal(only(actions, 'GEMINI.md').content, contentOf('GEMINI.md'));
       assert.equal(only(actions, 'AGENTS.md').conflict, true);
       assert.equal(only(actions, 'AGENTS.md').content, `# demo\n${agentsBlock}## Project\n`);
-      const removal = only(plan(files, { release: without('GEMINI.md') }), 'GEMINI.md');
-      assert.deepEqual([removal.op, removal.conflict], ['delete', true]);
+    });
+
+    test('malformed block that the release removes: refused, never deleted', () => {
+      const files = { ...adopted(), 'GEMINI.md': `${begin}\nmine\n` };
+      const action = only(plan(files, { release: without('GEMINI.md') }), 'GEMINI.md');
+      assert.deepEqual([action.op, action.content, action.conflict], ['refuse', null, true]);
     });
 
     test('seed and block: missing file starts from the seed', () => {
