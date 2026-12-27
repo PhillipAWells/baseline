@@ -21,6 +21,17 @@ body = """
 {% endfor %}\n
 """
 trim = true
+# Wrap @name and @scope/name in backticks so release notes mention no GitHub users.
+# Each entry wraps the first unwrapped name of every line and skips code spans,
+# so the identical entries handle up to six names per line.
+postprocessors = [
+  { pattern = '(?m)^((?:[^`\n]|`[^`\n]*`)*?)(^|[^A-Za-z0-9_`/\n])@([A-Za-z0-9][A-Za-z0-9_-]*(?:/[A-Za-z0-9._-]*[A-Za-z0-9_-])?)', replace = '${1}${2}`@${3}`' },
+  { pattern = '(?m)^((?:[^`\n]|`[^`\n]*`)*?)(^|[^A-Za-z0-9_`/\n])@([A-Za-z0-9][A-Za-z0-9_-]*(?:/[A-Za-z0-9._-]*[A-Za-z0-9_-])?)', replace = '${1}${2}`@${3}`' },
+  { pattern = '(?m)^((?:[^`\n]|`[^`\n]*`)*?)(^|[^A-Za-z0-9_`/\n])@([A-Za-z0-9][A-Za-z0-9_-]*(?:/[A-Za-z0-9._-]*[A-Za-z0-9_-])?)', replace = '${1}${2}`@${3}`' },
+  { pattern = '(?m)^((?:[^`\n]|`[^`\n]*`)*?)(^|[^A-Za-z0-9_`/\n])@([A-Za-z0-9][A-Za-z0-9_-]*(?:/[A-Za-z0-9._-]*[A-Za-z0-9_-])?)', replace = '${1}${2}`@${3}`' },
+  { pattern = '(?m)^((?:[^`\n]|`[^`\n]*`)*?)(^|[^A-Za-z0-9_`/\n])@([A-Za-z0-9][A-Za-z0-9_-]*(?:/[A-Za-z0-9._-]*[A-Za-z0-9_-])?)', replace = '${1}${2}`@${3}`' },
+  { pattern = '(?m)^((?:[^`\n]|`[^`\n]*`)*?)(^|[^A-Za-z0-9_`/\n])@([A-Za-z0-9][A-Za-z0-9_-]*(?:/[A-Za-z0-9._-]*[A-Za-z0-9_-])?)', replace = '${1}${2}`@${3}`' },
+]
 
 [git]
 conventional_commits = true
@@ -36,5 +47,6 @@ commit_parsers = [
   { message = "^refactor", group = "<!-- 3 -->Refactoring" },
   { message = "^docs", group = "<!-- 4 -->Documentation" },
   { message = "^revert", group = "<!-- 5 -->Reverts" },
+  { message = "^(build|chore)\\(deps(-dev)?\\)", group = "<!-- 6 -->Dependencies" },
   { message = "^(build|chore|ci|style|test)", skip = true },
 ]
