@@ -56,3 +56,8 @@ jobs:
     with:
       rust: true
       working-directory: test/fixtures/rust-app
+
+  maintenance-dry-run:
+    uses: ./.github/workflows/baseline-maintenance.yml
+    with:
+      dry-run: true

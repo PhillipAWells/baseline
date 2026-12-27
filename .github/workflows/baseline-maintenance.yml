@@ -1,0 +1,52 @@
+# Reusable drift check: keeps one issue in the calling project up to date.
+name: Baseline maintenance
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Branch of the project to check
+        type: string
+        default: dev
+      dry-run:
+        description: Print the report and write no issue
+        type: boolean
+        default: false
+
+# No permissions block: the job uses what the caller grants, so a dry run needs
+# only contents: read. Writing the issue needs issues: write.
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    # One run at a time writes the issue, so that two runs cannot both create it.
+    concurrency:
+      group: baseline-drift-${{ inputs.dry-run && github.run_id || 'issue' }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          path: project
+          persist-credentials: false
+
+      # The release the caller pins, with every tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: baseline
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - run: >-
+          node baseline/scripts/maintenance.mjs
+          --project project
+          --repo "$GITHUB_REPOSITORY"
+          ${{ inputs.dry-run && '--dry-run' || '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
