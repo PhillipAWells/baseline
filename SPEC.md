@@ -8,9 +8,9 @@ This repository is public. It must never contain private information, private re
 | --- | --- | --- |
 | Shared files, `init`, `sync`, `status`, hand-edit checks | 1 | Released in `v0.1.0` (sections 1 to 14) |
 | CI and maintenance workflows, Dependabot, repository settings, `fleet` | 2 | Released in `v0.1.1` (sections 10, 11 and 15) |
-| Release workflows, publish gate, cleanup | 3 | Planned (section 15.6) |
+| Release workflows, publish gate, cleanup, pilot fixes | 3 | Designed, ships in `v0.2.0` (sections 10 to 16) |
 
-A planned section records the approved design. It is made exact when its iteration starts.
+A planned section records the approved design. It is made exact when its iteration starts. Until `v0.2.0` is released, this document describes `v0.2.0`, which the code may not yet implement.
 
 ## 1. Requirements and layout
 
@@ -29,6 +29,7 @@ shared/seed/               files created once
 scripts/baseline.mjs       command-line entry point
 scripts/lib/*.mjs          library and command modules
 scripts/maintenance.mjs    entry point of the maintenance workflow
+scripts/release.mjs        entry point of the release workflow
 scripts/node-schedule.mjs  checks the tested Node versions against the release schedule
 settings.json              desired GitHub repository settings
 test/*.test.mjs            tests (node --test)
@@ -57,7 +58,7 @@ Source files avoid names that Git, editors or agents act on inside this reposito
 | `block` | yes | Only a marked block inside the file is owned. Lines outside it belong to the project. |
 | `template` | yes | Rendered from `.baseline.json` and the release. A hand edit is drift. |
 | `seed` | no | Rendered and created only when the file is missing. Owned by the project afterwards. |
-| (not listed) | no | Never written: source code, `package.json`, `Cargo.toml`, TypeScript and Nx config, lockfiles, `scripts/check.project.sh`, `scripts/check.env`. |
+| (not listed) | no | Never written: source code, `package.json`, `Cargo.toml`, `rust-toolchain.toml`, TypeScript and Nx config, lockfiles, `scripts/check.project.sh`, `scripts/check.env`. |
 
 A path may have both a `seed` entry and `block` entries: the seed gives the initial file, and the block is owned.
 
@@ -207,7 +208,7 @@ Source: vendor documentation, checked 2026-12-27. Cursor behaviour is from forum
 ## 10. Command line
 
 ```text
-node scripts/baseline.mjs <init|sync|status> <project-path> [options]
+node scripts/baseline.mjs <init|sync|status|gate> <project-path> [options]
 node scripts/baseline.mjs settings <owner/repo> [options]
 node scripts/baseline.mjs fleet [options]
 ```
@@ -220,8 +221,8 @@ Errors print `baseline: <message>` to stderr.
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | Success; for `status`, current; for `settings` and `fleet`, nothing to report |
-| 1 | Operation failed: conflict, failed check, Git or `gh` failure, refused setting, unexpected error |
+| 0 | Success; for `status`, current; for `settings` and `fleet`, nothing to report; for `gate`, every publishable package exists |
+| 1 | Operation failed: conflict, failed check, Git, `gh` or `npm` failure, refused setting, missing package (`gate`), unexpected error |
 | 2 | Usage error, or invalid config, manifest, lock or settings file |
 | 3 | `status`: behind |
 | 4 | Drift. `status`: modified or stale (wins over behind); `settings`: differences; `fleet`: findings |
@@ -261,8 +262,8 @@ init <path> [--repo <owner/name>] [--type node|rust]... [--visibility public|pri
 - With both `.baseline.json` and `baseline.lock` present, it exits 2 and says to use `sync`.
 - With only `.baseline.json`, that config is used and the config options are rejected.
 - Otherwise `--visibility` is required, `--type` may repeat (default none), and `--repo` defaults to the slug parsed from the `origin` URL (`https://github.com/o/n[.git]` or `git@github.com:o/n[.git]`).
-- Writes the files, `.baseline.json` and `baseline.lock`. It does not commit, and stages only executable files.
-- Prints the steps left to the user: `git config core.hooksPath .githooks`, and the Junie IDE guidelines path.
+- Writes the files, `.baseline.json` and `baseline.lock`. It does not commit, and stages only executable files (at present `.githooks/pre-push`, which is how Git records the executable bit on Windows). Everything else is left unstaged.
+- Prints the staged paths and the steps left to the user: `git config core.hooksPath .githooks`, and the Junie IDE guidelines path.
 
 When adopting a project with an existing `CLAUDE.md`, move its agent-neutral instructions into `AGENTS.md` by hand.
 
@@ -270,9 +271,12 @@ When adopting a project with an existing `CLAUDE.md`, move its agent-neutral ins
 
 ```text
 sync <path> [--to vX.Y.Z] [--force] [--in-place] [--worktree-root <dir>]
+     [--repo <owner/name>] [--no-commit]
 ```
 
 - `<path>` must be the root of a Git working tree. Requires an adopted project (exit 2 otherwise). `--to` may name an older version to roll back.
+- `--repo` changes `repo` in `.baseline.json` (after a repository rename or transfer), renders the templates with it and stages `.baseline.json`. The value is validated as in section 5. When it differs from the current `repo`, the run does not end early as already current. It applies the target release, so without `--to` it also updates to the latest one.
+- `--no-commit` writes and stages the changes, then stops: no `scripts/check.sh`, no commit. It keeps the worktree and prints its path and the commands to finish. Use it when the change needs edits by hand in the same commit, such as `repository.url` in `package.json` after a rename.
 - Default mode:
   1. Fetch `origin` in the project unless `--no-fetch`; a failed fetch prints a warning and continues. A local `dev` branch is required, and if `origin/dev` exists and is not an ancestor of `dev`, exit 1.
   2. Create branch `feature/baseline-<version>` from `dev` in a worktree at `<root>/<main worktree directory name>/feature/baseline-<version>`. `<root>` defaults to `.worktrees` beside the main worktree. An existing branch or path is an error.
@@ -297,6 +301,9 @@ Reads the working tree and changes nothing in the project.
 | `modified` | A locked file or block is missing, malformed or differs from its lock hash |
 | `stale` | The lock differs from what its commit and the current config produce, its commit is unknown, or the tag `version` no longer points at `commit` |
 | `behind` | Lock version is lower than the latest release |
+| `renamed` | `origin` is a GitHub repository other than `repo` in `.baseline.json`, ignoring case |
+
+`renamed` has exit code 4, and in text mode the line `renamed: .baseline.json has <repo>, origin is <slug>; run sync --repo <slug>`. A project without `origin`, or whose `origin` is not a `github.com` URL (`https://`, `git@` or `ssh://`), is never `renamed`. A checkout whose `origin` still has the old URL is not detected; `fleet` and the maintenance workflow clone by the new name and do detect it.
 
 No state means current. `unmanaged` paths are listed for information and do not affect the exit code.
 
@@ -316,7 +323,7 @@ settings <owner/repo> [--apply] [--json]
 
 Compares a GitHub repository with `settings.json` (section 15.5), using the `gh` login of the person running it. Without `--apply` it changes nothing. `--apply` applies the differences, reads the settings again and reports what GitHub accepted.
 
-Each item is `{ key, status, expected, actual, reason }`:
+Each item is `{ key, status, expected, actual, reason }`. With `--apply` it also has `previous`, the value read before anything was changed. A ruleset item that is not `ok` also has `fields`: which of `target`, `enforcement`, `bypass_actors`, `conditions` and `rules` differ, compared in normalized form.
 
 | Status | Meaning | Exit |
 | --- | --- | --- |
@@ -328,7 +335,15 @@ Each item is `{ key, status, expected, actual, reason }`:
 | `skipped` | Deliberately not applied because a precondition is missing; `reason` says which | 1 |
 | `advice` | Must be set by hand (empty description or topics) | 0 |
 
-The exit code is the highest-priority one present: 1, then 4, then 0. Items that do not apply to the repository are not listed. `--json` prints `{ "repo": "owner/name", "items": [...] }`; otherwise one line per item that is not `ok`.
+The exit code is the highest-priority one present: 1, then 4, then 0. Items that do not apply to the repository are not listed. `--json` prints `{ "repo": "owner/name", "items": [...] }`. Otherwise there is one line per item that is not `ok`:
+
+```text
+differs: repository.allow_squash_merge: expected false, actual true
+applied: repository.allow_squash_merge: true -> false
+differs: rulesets.baseline: protect main and dev: rules: expected [...], actual [...]
+```
+
+Lists and objects are printed as JSON. A ruleset has one `field: expected, actual` part per entry of `fields`; one that does not exist at all says `does not exist`. When every item is `ok` or `advice`, the line `all settings match: <owner/repo>` is printed (after any `advice` lines).
 
 ### 10.6 `fleet`
 
@@ -345,7 +360,7 @@ Reports every repository of an owner. It runs only on the maintainer's machine: 
 
 | State | Meaning | Affects exit |
 | --- | --- | --- |
-| `behind`, `modified`, `stale` | As in `status` | yes |
+| `behind`, `modified`, `stale`, `renamed` | As in `status` | yes |
 | `outdated-dependencies` | A pinned Git tag has a newer release | yes |
 | `settings` | A settings item is `differs` or `unknown` | yes |
 | `schedule-missing` | No `.github/workflows/maintenance.yml` on the default branch, and the path is not `unmanaged` | yes |
@@ -355,6 +370,30 @@ Reports every repository of an owner. It runs only on the maintainer's machine: 
 | `error` | The repository could not be inspected; the others still are | exit 1 |
 
 No state means current. `--enable-schedules` runs `gh workflow enable maintenance.yml -R <slug>` where the state is `disabled_inactivity`, never where it was disabled by hand. Exit: 1 if any `error`, else 4 if any state that affects the exit, else 0. `--json` prints `[{ "repo", "version", "states", "details" }]`, where `details` is a list of strings.
+
+### 10.7 `gate`
+
+```text
+gate <path>
+```
+
+The publish gate, run before any release or dev release tag, on the maintainer's machine with the local `npm` login. It publishes, configures and tags nothing.
+
+1. Read `.baseline.json` and the publishable packages (`shared/node/scripts/packages.mjs`). With none, print `no npm packages to publish` and exit 0.
+2. A package name not matching `^@pawells/[a-z0-9._-]+$` is an error (exit 2).
+3. For a private project, `npm whoami` must succeed (exit 1), because a private package is invisible without a login.
+4. `npm view <name> name` for each package. A missing one (`E404`) is reported with the instruction to publish it once by hand (suggested version `0.0.0`, `--access` by visibility). Any other failure is reported as not checked.
+5. For each package that exists, print the two commands for the maintainer to run (both need 2FA and `npm` 11.15 or later, [docs](https://docs.npmjs.com/cli/v11/commands/npm-trust)):
+
+   ```sh
+   npm trust github <name> --repo <repo> --file release.yml --allow-publish
+   npm trust list <name>
+   ```
+
+   and the reminder that a new trusted publisher expires unless a publish succeeds within 2 days ([docs](https://docs.npmjs.com/trusted-publishers)).
+6. Warn when `.github/workflows/release.yml` is missing or `npm` is older than 11.15.
+
+Exit 0 when every package exists, 1 when one is missing or could not be checked. `gate` cannot see whether trusted publishing is configured (`npm trust list` asks for 2FA), so the maintainer confirms that step. On Windows `npm` is a `.cmd` file, so it runs through the shell; step 2 keeps the arguments safe.
 
 ## 11. Library modules
 
@@ -447,6 +486,23 @@ Every function that reaches GitHub takes the `gh` function as a parameter, so te
 - `survey({ gh, source, latest, owner, exclude, desired, enableSchedules }) -> [{ repo, version, states, details }]`
 - `options`, `run` (command module).
 
+### `scripts/lib/gate.mjs`
+
+- `options`, `run(positionals, values, { npm } = {}) -> number` (command module). `npm(args) -> { status, stdout, stderr }` is injected, as `gh` is.
+
+### `shared/node/scripts/packages.mjs`
+
+Copied to projects as `scripts/packages.mjs`; also imported by `release.mjs` and `gate.mjs`. No dependencies, and nothing runs on import.
+
+- `readPackages(root) -> { packages: [{ file, pkg }], problems: [{ file, field }] }`: the root `package.json` first, then the workspaces (section 12).
+- `isPublishable(pkg) -> boolean`: `private` is not `true`.
+- `cargoVersions(metadataText, root) -> [{ file, version }]`: the workspace members in `cargo metadata --no-deps --format-version 1` output, `file` being the member's `Cargo.toml` relative to `root`.
+- `versionProblems(packages, cargo) -> [{ file, field }]`: the lockstep rule of section 12.
+
+### `scripts/release.mjs`, `scripts/lib/release.mjs` (verify, stamp, pack) and `scripts/lib/release-publish.mjs` (publish, github-release, cleanup)
+
+`scripts/release.mjs <verify|stamp|pack|publish|github-release|cleanup> [options]` is one subcommand per step of section 15.6; all but `publish`, which reads only the packed tarballs, take `--project <dir>`. `verify` writes `version`, `channel`, `dist-tag`, `access`, `latest`, `dry-run` and `pack` to `$GITHUB_OUTPUT`. The library functions take `gh`, `npm`, `yarn` and `git` runners as parameters, so tests pass fakes. `parseTag(name) -> { version, base, dev } | null` accepts exactly `vX.Y.Z` and `vX.Y.Z-dev.N`. With `--dry-run`, no subcommand changes anything outside its own runner directory.
+
 ### Command modules
 
 `scripts/lib/init.mjs`, `sync.mjs`, `status.mjs`, `settings.mjs` and `fleet.mjs` each export `options` (a `node:util` `parseArgs` option map for their own options) and `async run(positionals, values) -> number` (the exit code). `status.mjs` also exports `evaluate({ project, source, latest })` returning the `--json` object. They also hold the helpers the commands share. `scripts/baseline.mjs` parses arguments, dispatches, and turns a `BaselineError` into its message and exit code.
@@ -457,7 +513,7 @@ Every function that reaches GitHub takes the `gh` function as a parameter, so te
 
 Run as `sh scripts/check.sh` from any directory; it changes to the repository root. CI, the release workflow and the `pre-push` hook run the same script.
 
-1. `README.md`, `AGENTS.md`, `CHANGELOG.md` and `LICENSE` exist.
+1. `README.md`, `AGENTS.md`, `CHANGELOG.md` and `LICENSE` exist. Neither `README.md` nor `AGENTS.md` has a seeded placeholder line, `^TODO: (description|installation steps|usage|one-line description)\.` (CR removed): `FAIL: unfilled placeholder: <path>: <line>`. A test asserts that every `TODO:` line of those seeds matches. Other `TODO` text is allowed.
 2. Lock verification:
    - Neither `.baseline.json` nor `baseline.lock` present: skip (this repository).
    - Exactly one present: `FAIL: .baseline.json and baseline.lock must both exist`.
@@ -467,14 +523,14 @@ Run as `sh scripts/check.sh` from any directory; it changes to the repository ro
    - `AGENTS.md` over 150 lines or 8192 bytes: `FAIL: AGENTS.md exceeds 150 lines or 8192 bytes`.
    - An `@` at the start of a line or after whitespace, outside backtick spans and fenced blocks: `FAIL: AGENTS.md must not use @ imports`.
    - `.junie/AGENTS.md` exists: `FAIL: .junie/AGENTS.md shadows AGENTS.md`.
-4. Every tracked or untracked, not ignored file: CRLF in a text file fails; shell scripts (`*.sh`, or a `sh` shebang) must pass `sh -n`. Zero files checked fails.
-5. If steps 1 to 4 failed, exit 1. Otherwise run, when present and in this order, `sh scripts/check.node.sh`, `sh scripts/check.rust.sh`, `sh scripts/check.project.sh`. The first failure ends the run with a non-zero status.
+4. Every tracked or untracked, not ignored file: CRLF in a text file fails; shell scripts (`*.sh`, or a `sh` shebang) must pass `sh -n`. Zero files checked fails. The message for `yarn.lock` adds `(Yarn on Windows writes a new lockfile with CRLF; convert it to LF once)`.
+5. If steps 1 to 4 failed, exit 1. Otherwise run, when present and in this order, `sh scripts/check.node.sh`, `sh scripts/check.rust.sh`, `sh scripts/check.project.sh`. The first failure ends the run with a non-zero status. With `BASELINE_CHECK_ONLY=node`, only `check.node.sh` runs; any other non-empty value is a failure. Only `checks.yml` sets it (section 15.1).
 
 All failures of steps 1 to 4 are reported before exiting. Type scripts change to the repository root themselves.
 
 ### `scripts/check.node.sh`
 
-In order, stopping at the first failure: `node scripts/check-manifest.mjs`, `yarn install --immutable`, then `yarn run` of `format:check`, `lint`, `build` and `test`.
+In order, stopping at the first failure: `node scripts/check-manifest.mjs`, `yarn install --immutable`, then `yarn run` of `format:check`, `lint`, `build` and `test`. When the project has a root `Cargo.toml`, the output of `cargo metadata --no-deps --format-version 1` is piped to `node scripts/check-manifest.mjs --cargo-metadata`; a failing `cargo` fails the check.
 
 ### `scripts/check-manifest.mjs`
 
@@ -483,6 +539,8 @@ Reads `.baseline.json` and `package.json`. Prints one `FAIL: <package.json path>
 - Root: `license` is `MIT` (public) or `UNLICENSED` (private); `funding` is `https://github.com/sponsors/PhillipAWells`; `packageManager` is `yarn@` version 2 or later; `scripts` has `format:check`, `lint`, `build`, `test`.
 - Every publishable package (root or workspace without `"private": true`): `name` starts with `@pawells/`; `license` and `funding` as above; `repository` (string or `url`) contains `github.com/<repo>`, ignoring case.
 - Workspaces come from `workspaces` (array, or object with `packages`). Path segments may be literal or `*`. Other patterns (`**`, `!`, braces) fail with a message. Directories without `package.json` are skipped.
+- One version per repository. These must all be equal: the `version` of every publishable package (which must have one), of the root `package.json` if it has one, and, with `--cargo-metadata` (read from standard input), of every Cargo workspace member. Each that differs from the first is reported as `FAIL: <path>: version <found>, expected <first>`. Private workspace packages are ignored. A repository with only Rust has this checked by the release (section 15.6), not by `check.sh`.
+- Package discovery and the version rule are in `scripts/packages.mjs`.
 
 ### `scripts/check.rust.sh`
 
@@ -496,6 +554,14 @@ cargo test --workspace --locked $CARGO_FEATURES
 
 `CARGO_FEATURES` defaults to `--all-features`; an empty value set in `check.env` means no flag.
 
+Extra targets and components are declared in the project's `rust-toolchain.toml` (with `channel = "stable"`), which `rustup` applies both locally and in CI:
+
+```toml
+[toolchain]
+channel = "stable"
+targets = ["wasm32-unknown-unknown"]
+```
+
 ### `.githooks/pre-push`
 
 Fails when the working tree is not clean, then runs `scripts/check.sh`. Each clone needs `git config core.hooksPath .githooks` once, run by the user. Every project type uses `.githooks`; Husky is not used.
@@ -508,7 +574,8 @@ Fails when the working tree is not clean, then runs `scripts/check.sh`. Each clo
 | `shared/node/agents/rules.md`, `shared/rust/agents/rules.md` | A blank line, `### Node` or `### Rust`, then that type's core rules |
 | `shared/common/agents/import.md` | The single line `@AGENTS.md` |
 | `shared/seed/AGENTS.seed.md` | `# @@name@@`; an empty marker pair; `## Project` with a one-line description placeholder, commands (`sh scripts/check.sh`) and `## Read on demand` with project doc paths. Within the budget; no rationale. |
-| `shared/seed/CLAUDE.seed.md` | An empty marker pair, a blank line, `Memory workspace: @@name@@` |
+| `shared/seed/CLAUDE.seed.md` | Private projects: an empty marker pair, a blank line, `Memory workspace: @@name@@` |
+| `shared/seed/CLAUDE.seed.public.md` | Public projects: the empty marker pair only |
 | `shared/common/docs/CONVENTIONS.md` | The detail of section 16 |
 | `shared/common/editorconfig` | LF, UTF-8, 2 spaces; 4 spaces for `*.rs`; no trailing-space trimming in Markdown |
 | `shared/common/gitattributes` | `* text=auto eol=lf` (block body) |
@@ -519,6 +586,7 @@ Fails when the working tree is not clean, then runs `scripts/check.sh`. Each clo
 | `shared/templates/SECURITY.md` | Latest release supported; private vulnerability reporting link for `@@repo@@` |
 | `shared/templates/ci/{header,node,rust}.yml` | `.github/workflows/ci.yml` (section 15.2) |
 | `shared/templates/maintenance.yml` | `.github/workflows/maintenance.yml` (section 15.2) |
+| `shared/templates/release.yml` | `.github/workflows/release.yml`, followed by the same `ci/node.yml` and `ci/rust.yml` fragments as `ci.yml` (section 15.2) |
 | `shared/templates/dependabot/{header,node,rust}.yml` | `.github/dependabot.yml` (section 15.2) |
 | `shared/seed/README.public.md` | Title, description, badges (native workflow badges plus shields.io), installation, usage, license |
 | `shared/seed/README.private.md` | Same sections; native workflow badges and static badges only |
@@ -526,6 +594,8 @@ Fails when the working tree is not clean, then runs `scripts/check.sh`. Each clo
 | `shared/seed/LICENSE.mit`, `LICENSE.private` | MIT, or all rights reserved; year `@@year@@`; the copyright holder of this repository's `LICENSE` |
 
 Templates contain no year.
+
+The release badge of both README seeds is `release.yml/badge.svg?event=push`, so that dry runs do not show in it. Every adopted project receives `release.yml`, so a seeded badge always has its workflow; a test enforces this. An existing README is not changed.
 
 This repository uses its own files: root copies of verbatim files are identical to their sources, and the blocks in `.gitignore`, `.gitattributes`, `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` equal the common sources. `scripts/check.project.sh` enforces this and runs `node --test`. This repository has no `.baseline.json` or lock, because a lock cannot name the commit that contains it.
 
@@ -535,7 +605,8 @@ This repository uses its own files: root copies of verbatim files are identical 
 - Each test creates its own repositories under a unique `fs.mkdtemp` directory, including any `.worktrees`, and removes it.
 - Git runs isolated from user configuration: `GIT_CONFIG_GLOBAL` set to an empty temporary file, `GIT_CONFIG_NOSYSTEM=1`, and author and committer variables set to test values.
 - Tests run on Windows and Linux, and CI runs them on both (section 15.7). No test needs the network.
-- Tools run by shell scripts (`yarn`, `cargo`) are replaced by stubs on `PATH`. `gh` is injected as a function (section 11), because Node on Windows cannot start a script stub.
+- Tools run by shell scripts (`yarn`, `cargo`) are replaced by stubs on `PATH`. `gh`, and `npm` and `yarn` where Node calls them, are injected as functions (section 11), because Node on Windows cannot start a script stub. `cargo metadata` output is passed to Node as text.
+- No test publishes, creates a release or needs a registry. The workflow wiring is tested by the dry run of section 15.7; what neither can show is listed in section 18.
 - `test/fixtures/` contains no `.js`, `.mjs` or `.cjs` file, because `node --test` would run it.
 
 ## 15. CI, drift, repository setup and release
@@ -550,10 +621,13 @@ This repository uses its own files: root copies of verbatim files are identical 
 | `rust` | boolean | `false` | Set up latest stable Rust with `rustfmt` and `clippy` |
 | `node-versions` | string (JSON array) | `'["22","24","26"]'` | All LTS lines not end-of-life |
 | `working-directory` | string | `.` | Project root within the repository |
+| `cache` | boolean | `true` | Cache Cargo downloads and dependency builds; releases pass `false` |
 
 - `permissions: contents: read`. `runs-on: ubuntu-latest`. `fail-fast: false`.
 - Matrix: `node: ${{ fromJSON(inputs.node && inputs.node-versions || '[""]') }}`, so without `node` there is one job and no Node setup.
-- Steps: checkout with `persist-credentials: false`; `setup-node` with `package-manager-cache: false`; `npm install -g corepack@0.37.0` and `corepack enable`; `rustup toolchain install stable --profile minimal --component rustfmt,clippy` and `rustup default stable`; `sh scripts/check.sh` in the working directory.
+- With both `node` and `rust`, Rust runs once: the entry for the first Node version is the full run. The others set `BASELINE_CHECK_ONLY: node` and skip the Rust setup and cache, so `check.rust.sh` and `check.project.sh` do not run in them. Tests that must run on every Node version belong in the package `test` scripts. A project with one type runs everything in every entry.
+- Steps: checkout with `persist-credentials: false`; `setup-node` with `package-manager-cache: false`; `npm install -g corepack@0.37.0` and `corepack enable`; `rustup toolchain install stable --profile minimal --component rustfmt,clippy` and `rustup default stable`; when the working directory has `rust-toolchain.toml`, `rustup toolchain install` there, which adds its targets and components ([changelog](https://github.com/rust-lang/rustup/blob/master/CHANGELOG.md), 1.28.0); [`Swatinem/rust-cache@v2`](https://github.com/Swatinem/rust-cache) with `workspaces: <working-directory>` when `rust` and `cache`; `sh scripts/check.sh` in the working directory.
+- A cache saved by a pull request is visible only to that pull request, so it cannot reach `dev` or a release ([docs](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching)). Yarn is not cached: the gain is small and `setup-node` caching needs Corepack before Node setup.
 - Node 25 and later do not ship Corepack ([release notes](https://nodejs.org/blog/release/v25.0.0)). Corepack 0.37.0 requires Node `^22.22.2 || ^24.15.0 || >=26.0.0` ([registry](https://registry.npmjs.org/corepack/latest)).
 - Node 22 reaches end of life on 2027-04-30 ([schedule](https://raw.githubusercontent.com/nodejs/Release/main/schedule.json)).
 
@@ -574,6 +648,46 @@ All are `template` entries in `manifest.json`, built by concatenating a header w
 - `name: Maintenance`; weekly `schedule` and `workflow_dispatch`.
 - `permissions: contents: read, issues: write`.
 - One job, `drift`, calling `baseline-maintenance.yml`.
+
+`release.yml` (sources `shared/templates/release.yml`, `ci/node.yml`, `ci/rust.yml`), for every project:
+
+```yaml
+# Managed by baseline. Do not edit.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-dev.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Dry run of this tag. Publishes nothing.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    permissions:
+      contents: write
+      id-token: write
+    uses: PhillipAWells/baseline/.github/workflows/project-release.yml@@@commit@@ # @@version@@
+    with:
+      tag: ${{ inputs.tag }}
+      working-directory: .
+      node: true
+      rust: true
+```
+
+The last two lines are the type fragments. Both permissions are granted for every project, because a run fails at startup when a called job asks for more than its caller grants, even a job that would be skipped.
 
 `dependabot.yml` (`dependabot/header.yml`, `node.yml`, `rust.yml`):
 
@@ -689,44 +803,93 @@ Rules:
 
 `--apply` changes a repository on GitHub, so an agent runs it only when the user asks.
 
-Bootstrap: create the repository (private by default); run the official generator; `init`; push `main` with CI files; create `dev`; `settings --apply`; the user sets `core.hooksPath` and the Junie IDE guidelines path. Nothing here requires deleting a remote branch by hand.
+Bootstrap: create the repository (private by default); run the official generator; `init`; fill in the `TODO:` placeholders; the user sets `core.hooksPath` and the Junie IDE guidelines path; commit on `main`, run `sh scripts/check.sh` and push `main` with the CI files; create `dev` from `main` and push it at once; `settings --apply`. Nothing here requires deleting a remote branch by hand.
 
-### 15.6 Release (planned, iteration 3)
+The first commit is the one exception to "do not commit on `main` or `dev`". It is checked twice: by `check.sh` before the push (the `pre-push` hook), and by CI, because pushing the new `dev` branch runs `ci.yml` on that same commit. A failure there is fixed through a work branch before anything else is merged.
 
-One version per repository: all packages of a monorepo release in lockstep. git-cliff writes notes for both types; Nx release is not used. Reusable workflows `node-release.yml` and `rust-release.yml`, with a templated caller.
+### 15.6 Release
 
-One caller, `release.yml`, triggers on exactly `v[0-9]+.[0-9]+.[0-9]+` and `v[0-9]+.[0-9]+.[0-9]+-dev.[0-9]+`; the reusable workflow takes the channel from the tag. It grants `contents: write` and `id-token: write`. One file is used because npm trusted publishing validates the caller's file name, and a new trusted publisher expires unless used within 2 days ([npm docs](https://docs.npmjs.com/trusted-publishers)). The release badge therefore also reflects dev releases. Workflows accept a `dry-run` input.
+One version per repository: all packages of a monorepo release in lockstep. git-cliff writes the notes for every type; Nx release is not used. Nothing is published to crates.io.
 
-| Job | Permissions | Does |
+One reusable workflow, `.github/workflows/project-release.yml` (`on: workflow_call`), serves every project type; the Node steps are skipped where there is nothing to pack. Separate Node and Rust workflows would give a mixed repository two GitHub releases to coordinate. The caller is the `release.yml` template (section 15.2).
+
+npm trusted publishing checks the file name of the **calling** workflow, so every package's trusted publisher names `release.yml`, although `npm publish` runs in the reusable workflow. `id-token: write` must be granted by both the caller job and the publishing job. A new trusted publisher expires unless a publish succeeds within 2 days, and provenance is generated automatically only for a public package from a public repository ([npm docs](https://docs.npmjs.com/trusted-publishers)). Trusted publishing needs a GitHub-hosted runner, `npm` 11.5.1 and Node 22.14.0 or later.
+
+| Input | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `node`, `rust` | boolean | `false` | As in `checks.yml` |
+| `working-directory` | string | `.` | Project root within the repository |
+| `tag` | string | `''` | Tag to assume in a dry run; ignored otherwise |
+| `dry-run` | boolean | `false` | Force a dry run |
+
+**Dry run.** A run is real only for a `push` event on a tag with `dry-run` false. Every other run is a dry run: it publishes, creates and deletes nothing, but runs every job of its channel, with `npm publish --dry-run` and the notes and deletions printed instead. It takes the tag from `tag`. Branch ancestry and a missing npm package are warnings there; everything else fails as in a real run. A project starts one with `gh workflow run release.yml --ref dev -f tag=vX.Y.Z-dev.N` before it creates the tag, because `v*` tags cannot be moved or deleted (section 15.5).
+
+The channel comes from the tag: `vX.Y.Z` is a release, `vX.Y.Z-dev.N` a dev release, anything else fails.
+
+| Job | Permissions | Runs when | Does |
+| --- | --- | --- | --- |
+| verify | `contents: read` | always | The checks below; outputs version, channel, npm dist-tag, dry run and whether there is anything to pack |
+| test | `contents: read` | after verify | `./.github/workflows/checks.yml` with `cache: false` |
+| pack | `contents: read` | `node` and publishable packages | Node 24; `yarn install --immutable`; dev release: write `X.Y.Z-dev.N` into every publishable `package.json`; `yarn run build`; `yarn pack` each package; upload the tarballs and their list as an artifact |
+| publish | `contents: read`, `id-token: write` | after test and pack | Node 24; `npm publish <tarball>` for each, without installing or building anything |
+| github-release | `contents: write` | nothing failed | git-cliff notes, then `gh release create` unless the release exists |
+| cleanup | `contents: write` | release channel, after github-release | Removes dev builds (below) |
+
+Jobs that follow `pack` and `publish` use `!failure() && !cancelled()`, so that a skipped job (a Rust-only project) does not skip them and a failed one does.
+
+**verify** checks, and reports every failure:
+
+- The tagged commit is an ancestor of `origin/main` (release) or `origin/dev` (dev release).
+- The repository's visibility on GitHub equals `visibility` in `.baseline.json`.
+- Release: every version of section 12 (publishable packages, root `package.json`, Cargo workspace members) equals `X.Y.Z`.
+- Dev release: those versions are equal to each other (by `check.sh`; the tag is stamped over the npm ones), and no release tag is `X.Y.Z` or higher.
+- Each publishable package: `publishConfig` has no `tag`, and its `access`, if set, matches the visibility. Public: `repository.url` contains `github.com/<owner>/<repo>` with the exact case of GitHub, which provenance requires.
+- Public packages exist on npm (`npm view`), else the publish gate reminder (section 10.7). A private package cannot be seen without a token; a notice says so.
+
+**publish**
+
+- `--access public` or `restricted` by visibility. `--tag dev` for a dev release; `latest` when no release tag is higher than `X.Y.Z`, else `previous`. The decision uses Git tags, so it also works for private packages.
+- A version that is already published is skipped, so a re-run completes a partial publish: public packages are looked up first, and for all packages `npm`'s "previously published versions" refusal counts as done. Any other failure fails the job and prints the gate reminder.
+- `setup-node` is used without `registry-url`: the `.npmrc` it writes would replace OIDC with an empty token.
+- The job fails early when `npm` is older than 11.5.1. It does not install another `npm`.
+- Yarn installs, builds and packs; `npm` publishes. Yarn has an OIDC exchange ([source](https://github.com/yarnpkg/berry/blob/master/packages/plugin-npm/sources/npmHttpUtils.ts)) but cannot publish a prebuilt tarball, and the split keeps `id-token` away from dependency code.
+
+**Notes and changelog.** `cliff.toml` matches only `vX.Y.Z` tags ([options](https://git-cliff.org/docs/usage/args)).
+
+| Case | Command | Covers |
 | --- | --- | --- |
-| verify | read | Tagged commit is on `main` (release) or `dev` (dev release). Release: manifest versions equal the tag. Public npm packages exist, else fail with the publish-gate reminder. |
-| test | read | Full checks on all supported versions |
-| pack | read | Dev release: stamp the version from the tag. `yarn pack`; upload the tarballs. |
-| publish | `id-token: write` | `npm publish <tarball>` with `--access public` or `restricted` and `--tag latest`, `dev`, or `previous` (release older than the current latest). Skips versions already published, so a re-run completes a partial publish. |
-| github-release | `contents: write` | git-cliff notes (`--current`; dev: `--unreleased`); dev releases are `--prerelease --latest=false` |
-| cleanup (release only) | `contents: write` | After publish and release succeed: delete dev GitHub releases at or below `X.Y.Z`, keep all tags and later dev builds; print the npm deprecate commands in the job summary |
+| Release | `git cliff --current --strip header` | Since the previous release tag; the whole history for the first one |
+| Dev release | `git cliff --unreleased --strip header` | Everything since the last release tag, so each dev release repeats the notes of the earlier ones; the whole history before the first release. `--current` would fail, as dev tags are not matched |
+| Hotfix release | as a release | Since the previous release tag. The fast-forward of `dev` afterwards keeps later notes and `CHANGELOG.md` correct |
+| `CHANGELOG.md`, before tagging | `git cliff --tag vX.Y.Z -o CHANGELOG.md` | Full history |
 
-- Yarn installs, builds and packs; `npm publish` publishes. Yarn has an OIDC exchange ([source](https://github.com/yarnpkg/berry/blob/master/packages/plugin-npm/sources/npmHttpUtils.ts)) but cannot publish a prebuilt tarball, and the split keeps `id-token` away from install and build.
-- OIDC does not cover `npm view` or `npm deprecate` ([npm docs](https://docs.npmjs.com/trusted-publishers)). CI cannot check that a private package exists, so a failed publish prints the reminder. Deprecation is run locally with the maintainer's npm login, instead of storing write tokens. Private repositories get no provenance.
-- Rust: version check, tests, GitHub release, cleanup. Nothing is published to crates.io.
+Notes contain commit subjects only: no authors, bodies or footers. GitHub releases: dev ones are `--prerelease --latest=false`; a release lower than another release tag is `--latest=false`.
 
-**Publish gate**, `gate <path>`, run before any release or dev tag:
+**cleanup** deletes the GitHub releases of dev tags whose `X.Y.Z` is at or below the released version and keeps all Git tags and later dev releases. It writes to the job summary the `npm deprecate <name>@<version> "superseded by X.Y.Z"` command for each publishable package and each dev tag above the previous release and at or below this one (OIDC does not cover `deprecate`), and the reminder to fast-forward `dev`. The maintainer runs both; no write token is stored.
 
-1. Check each publishable package exists, using the local npm login. A missing package is first published manually (suggested version `0.0.0`).
-2. Print the `npm trust github` command for `release.yml` with publish permission.
-3. The maintainer runs it and `npm trust list`; both need 2FA and npm 11.15 or later ([docs](https://docs.npmjs.com/cli/v11/commands/npm-trust)).
-4. Tag within 2 days. `gate` itself publishes and tags nothing.
+**Implementation.** The steps are subcommands of `scripts/release.mjs` (section 11). Each job that needs it checks out baseline at `job.workflow_sha` into `.baseline-release/`; the publish job checks out nothing else. No release job restores a cache. Actions are used by major version tag (`actions/upload-artifact`, `actions/download-artifact`, `orhun/git-cliff-action`); tarball artifacts are kept for one day.
+
+**Private repositories** use the same workflow: `--access restricted`, no provenance, no registry lookup, and their own Actions minutes. Installing private packages or private Git dependencies during the build needs a token and is deferred (section 17).
+
+**Procedure** (in `docs/CONVENTIONS.md`):
+
+1. On a work branch off `dev`: set the version everywhere (`Cargo.toml` and `cargo update --workspace`, each `package.json`), run `git cliff --tag vX.Y.Z -o CHANGELOG.md` and commit `chore(release): vX.Y.Z`. Merge into `dev`.
+2. Before the first publish of a package: run `gate` and configure trusted publishing (section 10.7).
+3. Optionally, a dev release: dry run, then tag `dev` with `vX.Y.Z-dev.N` when the user asks.
+4. Merge `dev` into `main` once CI passes. Dry run, then tag `main` with `vX.Y.Z` when the user asks.
+5. After publishing: fast-forward `dev` to `main` and push it; run the deprecate commands.
 
 ### 15.7 This repository's own CI
 
 - `ci.yml` (push to `dev`, pull requests to `dev` and `main`, manual):
   - `check`: `scripts/check.sh` on `ubuntu-latest` with Node 22, 24 and 26.
   - `check-windows`: the same on `windows-latest` with Node 24, `shell: bash`. The tool runs on the maintainer's Windows machine, and some tests only run there. Standard runners are free for public repositories ([billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)).
-  - `fixtures-node`, `fixtures-rust`: call `./.github/workflows/checks.yml` on `test/fixtures/node-app` and `rust-app`. A fixture is a minimal project with its own stub `scripts/check.sh` and no dependencies or shared files; the shared scripts are covered by the tests.
+  - `fixtures-node`, `fixtures-rust`: call `./.github/workflows/checks.yml` on `test/fixtures/node-app` and `rust-app`. A fixture is a minimal project with its own stub `scripts/check.sh` and no dependencies or shared files; the shared scripts are covered by the tests. `rust-app` has a `rust-toolchain.toml` with the `wasm32-unknown-unknown` target, and its check builds for it.
+  - `release-dry-run` (not on pull requests, so that no pull request run gets write permissions): calls `./.github/workflows/project-release.yml` with `tag: v99.0.0-dev.1` on `test/fixtures/release-app`, a mixed project with one publishable package (`@pawells/baseline-release-fixture`, never published) and one crate, both at `99.0.0`.
   - `maintenance-dry-run`: calls `./.github/workflows/baseline-maintenance.yml` with `dry-run: true`.
 - `maintenance.yml` (weekly, manual): `node scripts/node-schedule.mjs` fails when the `node-versions` default of `checks.yml` or the matrix of `ci.yml` differs from the lines that have entered LTS (`lts` date reached) and not reached their end date in the [release schedule](https://raw.githubusercontent.com/nodejs/Release/main/schedule.json). `--schedule <file>` reads a local copy. It exports `supportedLts(schedule, date) -> number[]` and `declaredVersions(yamlText) -> number[]`.
 - `dependabot.yml`: `github-actions` only, with scoped commit prefix and grouping as in section 15.2.
-- `release.yml`: unchanged except for action versions.
+- `release.yml`: this repository's own release (checks and a GitHub release); unchanged except for action versions. It does not use `project-release.yml`: it has no packages and no lock.
 
 ## 16. Repository rules
 
@@ -734,7 +897,7 @@ These apply to every project. Core rules are in the `AGENTS.md` block; detail is
 
 **Core (block), common:**
 
-- Do not commit on `main` or `dev`. Work on `feature/`, `fix/` or `hotfix/` branches in worktrees, off `dev` (`hotfix/` off `main`).
+- Do not commit on `main` or `dev`, except the first commit of a new repository. Work on `feature/`, `fix/` or `hotfix/` branches in worktrees, off `dev` (`hotfix/` off `main`).
 - Merge commits only. Merge hotfixes into `main` and `dev`. Remove merged branches and worktrees.
 - Only a commit that passed CI goes into `main`. Contributors other than code owners use pull requests.
 - Conventional Commits. No AI attribution or contributor credits.
@@ -756,6 +919,8 @@ These apply to every project. Core rules are in the `AGENTS.md` block; detail is
 - **Release notes:** `CHANGELOG.md` and GitHub notes are generated from commits.
 - **CI:** `dev` pushes and pull requests to `dev` or `main` run checks; tags run releases; other work-branch pushes run nothing. CI is the authority.
 - **Publishing:** npm scope `@pawells`; public packages `--access public`, private `restricted`; trusted publishing only; publish gate before every tag.
+- **Releasing:** the procedure of section 15.6, including the dry run before a tag.
+- **First commit:** pushed to `main`, then `dev` is created from it and pushed at once, so that CI checks it (section 15.5).
 - **Dependencies and security:** as in section 15.4; public repositories have `SECURITY.md`; secret scanning where available.
 - **Files:** `.gitignore`, `.editorconfig`, `.gitattributes` (LF); `.github/FUNDING.yml`, with the repository's sponsorship button enabled; `README.md` with title, description, badges, installation, usage, license; badge rules for public and private; repository topics and matching npm `keywords`.
 - **Licensing:** public `MIT`; private `UNLICENSED` with "All rights reserved".
@@ -764,7 +929,9 @@ These apply to every project. Core rules are in the `AGENTS.md` block; detail is
 
 ## 17. Deferred
 
-Per-project CI options (runner, system packages) in `.baseline.json`; automatic branch-protection fallback; shared TypeScript and lint presets; asserting `Cargo.toml` fields; container registry cleanup automation; deployment; Rust binary assets; CI build caching; Dependabot cooldown; CI tokens for private-to-private dependencies; automatic merge of syncs; scheduling `fleet`; releasing repositories with both Node and Rust.
+Per-project CI options (runner, system packages) in `.baseline.json`; automatic branch-protection fallback; shared TypeScript and lint presets; asserting `Cargo.toml` fields; container registry cleanup automation; deployment; Rust binary assets; Yarn caching; Dependabot cooldown; CI and release tokens for private-to-private dependencies; automatic merge of syncs; scheduling `fleet`; a GitHub environment with approval in front of publishing.
+
+Publishing crates to the maintainer's own static registry (GitHub Pages for public, a storage bucket for private) is possible later work. Nothing here blocks it: it is another job after `test`, the version rule already covers every crate, and dev stamping would then also apply to `Cargo.toml`.
 
 ## 18. Not verified
 
@@ -775,9 +942,26 @@ Per-project CI options (runner, system packages) in `.baseline.json`; automatic 
 - Dependabot updating Cargo Git tags in practice.
 - `job.workflow_sha` and `job.workflow_repository` in a run of the maintenance workflow, installing the pinned Corepack over a bundled one on hosted runners, and the Windows runner passing the tests. The first CI run shows these.
 - That `gh api` reports failures as `HTTP nnn` in its error text, that reading a repository returns `pull_request_creation_policy`, and that the sponsorship toggle can be set on private repositories.
-- OIDC and provenance with `npm publish <tarball>` from a separate job.
-- npm refusing an implicit `latest` for an older version, and provenance needing a matching `repository` field.
-- git-cliff output for dev tags, and its postprocessor wrapping `@` names.
+Shown only by the first real dev release of an adopter (a dry run does not reach them):
+
+- npm accepting the OIDC token when `release.yml` calls a reusable workflow of another repository (npm documents the caller rule, not this case), with `--tag dev` and only the publish permission (dist-tag permission is separate and off by default).
+- Provenance for `npm publish <tarball>` from a separate job of such a workflow.
+
+Shown only by later runs:
+
+- `--current` notes, the `latest` dist-tag and cleanup: the first release.
+- A private adopter: restricted publishing without provenance, and the exact text of `npm`'s refusal to publish a version again.
+
+Shown by this repository's CI or an adopter's dry run:
+
+- `./.github/workflows/checks.yml` inside `project-release.yml` resolving to this repository when the caller is another repository (GitHub documents `./` for the workflow that uses it, not this nesting).
+- `rustup toolchain install` adding the targets of `rust-toolchain.toml` to an already installed stable toolchain.
+- git-cliff output for dev tags and with no release tag, and its postprocessor wrapping `@` names.
+- The npm bundled with Node 24 on hosted runners being 11.5.1 or later.
+
+Other:
+
+- A release badge with `?event=push` showing tag runs.
 - Junie and Air handling of nested instruction files, imports and size limits; Cursor's official behaviour (section 9).
 
 ## 19. Failure handling
@@ -788,5 +972,7 @@ Per-project CI options (runner, system packages) in `.baseline.json`; automatic 
 | File and lock edited together | `status` reports stale (weekly maintenance, `fleet`) |
 | Lock or config deleted | `check.sh` fails; if both are deleted, `fleet` reports not adopted |
 | Partial monorepo publish | Re-run the release; published versions are skipped |
+| Release run fails for a passing reason | Re-run the failed jobs |
+| Release run fails because of the tagged files (versions, workflow pin) | The tag cannot be moved or deleted: fix and use the next `-dev.N` or patch version. Only the user can lift the tag ruleset. A dry run first avoids this |
 | Schedule disabled by inactivity | `fleet` re-enables it |
 | Trusted publisher expired | Delete and create it again |
