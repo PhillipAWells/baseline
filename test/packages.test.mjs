@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
 
-import { cargoVersions, isPublishable, readPackages, versionProblems } from '../shared/node/scripts/packages.mjs';
+import { cargoVersions, isInside, isPublishable, readPackages, versionProblems } from '../shared/node/scripts/packages.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'baseline-packages-'));
 after(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 3 }));
@@ -62,6 +62,81 @@ describe('readPackages', () => {
       problems,
       unsupported.map((pattern) => ({ file: 'package.json', field: `workspaces: unsupported pattern ${pattern}` })),
     );
+  });
+
+  // A project beside a package that is not valid JSON, so reading it would show.
+  function beside(workspaces) {
+    const parent = project({
+      'outside/package.json': '{',
+      'root/package.json': { workspaces },
+      'root/packages/a/package.json': {},
+    });
+    return { root: join(parent, 'root'), outside: join(parent, 'outside') };
+  }
+
+  it('reports patterns that could leave the project and reads nothing through them', () => {
+    const { outside } = beside([]);
+    const patterns = [
+      '../outside', '..', '../*', 'packages/../../outside', 'packages/*/../../../outside',
+      outside, outside.replaceAll('\\', '/'), '/outside', 'C:/outside', 'C:outside',
+      '//server/share', '\\\\server\\share', '..\\outside', 'packages\\a',
+    ];
+    const { root } = beside([...patterns, 'packages/*']);
+    const { packages, problems } = readPackages(root);
+    assert.deepEqual(files(packages), ['package.json', 'packages/a/package.json']);
+    assert.deepEqual(
+      problems,
+      patterns.map((pattern) => ({ file: 'package.json', field: `workspaces: unsupported pattern ${pattern}` })),
+    );
+  });
+
+  // A junction on Windows, which needs no privilege. False where the OS refuses.
+  function link(target, path, type = 'junction') {
+    try {
+      symlinkSync(target, path, type);
+      return true;
+    } catch (error) {
+      if (error.code === 'EPERM' || error.code === 'EACCES') return false;
+      throw error;
+    }
+  }
+
+  it('does not enter a linked directory that resolves outside the project', (t) => {
+    const { root, outside } = beside(['packages/*', 'out', 'out/*']);
+    if (!link(outside, join(root, 'out')) || !link(outside, join(root, 'packages', 'b'))) {
+      return t.skip('cannot create links');
+    }
+    const { packages, problems } = readPackages(root);
+    assert.deepEqual(files(packages), ['package.json', 'packages/a/package.json']);
+    assert.deepEqual(problems, [
+      { file: 'package.json', field: 'workspaces: out is outside the project' },
+      { file: 'package.json', field: 'workspaces: packages/b is outside the project' },
+    ]);
+    assert.equal(isInside(root, join(root, 'out', 'package.json')), false);
+    assert.equal(isInside(root, join(root, 'packages', 'a')), true);
+  });
+
+  it('accepts links that stay inside, also below a linked project', (t) => {
+    const root = project({ 'package.json': { workspaces: ['links/*'] }, 'real/a/package.json': {} });
+    const alias = join(mkdtempSync(join(scratch, 'l-')), 'alias');
+    mkdirSync(join(root, 'links'));
+    if (!link(join(root, 'real', 'a'), join(root, 'links', 'a')) || !link(root, alias)) {
+      return t.skip('cannot create links');
+    }
+    for (const path of [root, alias]) {
+      const { packages, problems } = readPackages(path);
+      assert.deepEqual(problems, []);
+      assert.deepEqual(files(packages), ['package.json', 'links/a/package.json']);
+    }
+  });
+
+  it('does not read a package.json linked from outside', (t) => {
+    const { root, outside } = beside(['packages/*']);
+    mkdirSync(join(root, 'packages', 'b'));
+    if (!link(join(outside, 'package.json'), join(root, 'packages', 'b', 'package.json'), 'file')) {
+      return t.skip('cannot create file links');
+    }
+    assert.deepEqual(readPackages(root).problems, [{ file: 'packages/b/package.json', field: 'outside the project' }]);
   });
 
   it('reports a bad workspaces field and missing or invalid files', () => {

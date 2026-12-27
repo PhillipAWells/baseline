@@ -21,6 +21,7 @@
     { "dest": "scripts/check.sh", "category": "verbatim", "source": "shared/common/scripts/check.sh" },
     { "dest": "scripts/check.node.sh", "category": "verbatim", "source": "shared/node/scripts/check.node.sh", "type": "node" },
     { "dest": "scripts/check-manifest.mjs", "category": "verbatim", "source": "shared/node/scripts/check-manifest.mjs", "type": "node" },
+    { "dest": "scripts/packages.mjs", "category": "verbatim", "source": "shared/node/scripts/packages.mjs", "type": "node" },
     { "dest": "scripts/check.rust.sh", "category": "verbatim", "source": "shared/rust/scripts/check.rust.sh", "type": "rust" },
     { "dest": ".github/workflows/ci.yml", "category": "template", "source": "shared/templates/ci/header.yml" },
     { "dest": ".github/workflows/ci.yml", "category": "template", "source": "shared/templates/ci/node.yml", "type": "node" },

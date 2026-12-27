@@ -1,7 +1,7 @@
 // Finds the packages of a project and applies the one-version rule.
 // Managed by baseline: no dependencies, and nothing runs on import.
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, join, relative, sep } from 'node:path';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const hasVersion = (pkg) => typeof pkg.version === 'string' && pkg.version !== '';
@@ -9,8 +9,18 @@ const hasVersion = (pkg) => typeof pkg.version === 'string' && pkg.version !== '
 const statOf = (path) => statSync(path, { throwIfNoEntry: false });
 const isDirectory = (root, dir) => statOf(join(root, dir))?.isDirectory() ?? false;
 
+/** Whether the existing `path`, with every link resolved, is in the real `root`. */
+export function isInside(root, path) {
+  const rest = relative(realpathSync.native(root), realpathSync.native(path));
+  return rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest);
+}
+
 // The object in a JSON file, or null with a problem recorded.
 function readObject(root, file, problems) {
+  if (statOf(join(root, file)) !== undefined && !isInside(root, join(root, file))) {
+    problems.push({ file, field: 'outside the project' });
+    return null;
+  }
   let text;
   try {
     text = readFileSync(join(root, file), 'utf8');
@@ -30,19 +40,31 @@ function readObject(root, file, problems) {
 }
 
 // Directories matching a workspace pattern of literal and `*` segments, or null
-// for any other pattern.
-function expand(root, pattern) {
+// for any other pattern, including one that could leave the project. A linked
+// directory that resolves outside is added to `outside` and not entered.
+function expand(root, pattern, outside) {
   const segments = pattern.split('/').filter((segment) => segment !== '' && segment !== '.');
-  if (pattern.startsWith('!') || /[{}?[\]]/.test(pattern) || segments.some((s) => s !== '*' && s.includes('*'))) {
+  if (
+    pattern.startsWith('!') ||
+    /[{}?[\]\\]/.test(pattern) ||
+    /^(\/|[A-Za-z]:)/.test(pattern) ||
+    segments.some((s) => s === '..' || (s !== '*' && s.includes('*')))
+  ) {
     return null;
   }
+  const contained = (path) => {
+    if (!isDirectory(root, path)) return false;
+    if (isInside(root, join(root, path))) return true;
+    outside.add(path);
+    return false;
+  };
   let dirs = [''];
   for (const segment of segments) {
     dirs = dirs.flatMap((dir) => {
       const names = segment !== '*'
         ? [segment]
         : readdirSync(join(root, dir)).filter((name) => !name.startsWith('.') && name !== 'node_modules');
-      return names.map((name) => (dir ? `${dir}/${name}` : name)).filter((path) => isDirectory(root, path));
+      return names.map((name) => (dir ? `${dir}/${name}` : name)).filter(contained);
     });
   }
   return dirs;
@@ -57,13 +79,17 @@ function workspaceFiles(root, pkg, problems) {
     return [];
   }
   const dirs = new Set();
+  const outside = new Set();
   for (const pattern of new Set(patterns)) {
-    const matches = expand(root, pattern);
+    const matches = expand(root, pattern, outside);
     if (matches === null) {
       problems.push({ file: 'package.json', field: `workspaces: unsupported pattern ${pattern}` });
     } else {
       for (const dir of matches) dirs.add(dir);
     }
+  }
+  for (const dir of [...outside].sort()) {
+    problems.push({ file: 'package.json', field: `workspaces: ${dir} is outside the project` });
   }
   // The root is already listed.
   dirs.delete('');

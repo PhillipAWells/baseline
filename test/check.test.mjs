@@ -11,6 +11,7 @@ const SOURCES = {
   'scripts/check.sh': 'shared/common/scripts/check.sh',
   'scripts/check.node.sh': 'shared/node/scripts/check.node.sh',
   'scripts/check-manifest.mjs': 'shared/node/scripts/check-manifest.mjs',
+  'scripts/packages.mjs': 'shared/node/scripts/packages.mjs',
   'scripts/check.rust.sh': 'shared/rust/scripts/check.rust.sh',
 };
 
@@ -501,6 +502,57 @@ describe('check.node.sh', () => {
   }
 });
 
+describe('check.node.sh with a Cargo.toml', () => {
+  const metadata = 'cargo metadata --no-deps --format-version 1';
+  const manifestCheck = 'node scripts/check-manifest.mjs --cargo-metadata';
+  const output = '{"workspace_members":[],"packages":[]}';
+
+  function cargoRun({ fail = '', env = {} } = {}) {
+    const root = project({ scripts: ['scripts/check.node.sh'], git: false });
+    write(root, 'Cargo.toml', '[workspace]\n');
+    const tools = stubs('node', 'yarn', 'cargo');
+    const input = `${tools.log}.stdin`;
+    // cargo prints before it fails; node keeps what it reads.
+    write(tools.dir, 'cargo', `#!/bin/sh\nprintf '%s\\n' "cargo $*" >>"$STUB_LOG"\nprintf '%s\\n' '${output}'\n[ "\${STUB_FAIL:-}" != cargo ] || exit 7\n`);
+    write(tools.dir, 'node', `#!/bin/sh\nline="node $*"\nprintf '%s\\n' "$line" >>"$STUB_LOG"\ncat >'${input}'\n[ "$line" != "\${STUB_FAIL:-}" ] || exit 7\n`);
+    const result = run(root, 'scripts/check.node.sh', {
+      stubs: tools.dir,
+      cwd: scratch,
+      env: { STUB_LOG: tools.log, STUB_FAIL: fail, ...env },
+    });
+    return { result, lines: tools.lines(), input: existsSync(input) ? readFileSync(input, 'utf8') : null };
+  }
+
+  it('pipes cargo metadata to the manifest check', () => {
+    const { result, lines, input } = cargoRun();
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(lines.slice(0, 3), [metadata, manifestCheck, 'yarn install --immutable']);
+    assert.equal(lines.length, 7);
+    assert.equal(input, `${output}\n`);
+  });
+
+  it('does not call cargo with BASELINE_CHECK_ONLY=node', () => {
+    // cargo would fail if it were called.
+    const { result, lines } = cargoRun({ fail: 'cargo', env: { BASELINE_CHECK_ONLY: 'node' } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(lines.slice(0, 2), ['node scripts/check-manifest.mjs', 'yarn install --immutable']);
+    assert.equal(lines.length, 6);
+    assert.ok(!lines.some((line) => line.startsWith('cargo ')));
+  });
+
+  it('fails when cargo fails, even with output', () => {
+    const { result, lines } = cargoRun({ fail: 'cargo' });
+    assert.equal(result.status, 7, result.stderr);
+    assert.deepEqual(lines, [metadata]);
+  });
+
+  it('stops when the manifest check fails', () => {
+    const { result, lines } = cargoRun({ fail: manifestCheck });
+    assert.equal(result.status, 7, result.stderr);
+    assert.deepEqual(lines, [metadata, manifestCheck]);
+  });
+});
+
 describe('check.rust.sh', () => {
   const commands = (features) => [
     'cargo fmt --all --check',
@@ -546,21 +598,25 @@ describe('check-manifest.mjs', () => {
   const rootPackage = { private: true, license: 'MIT', funding, packageManager: 'yarn@4.5.0', scripts };
   const publishable = {
     name: '@pawells/a',
+    version: '1.2.3',
     license: 'MIT',
     funding,
     repository: { type: 'git', url: 'git+https://GitHub.com/Owner/Name.git' },
   };
 
-  function manifest(pkg, { visibility = 'public', files = {} } = {}) {
-    const root = project({ scripts: ['scripts/check-manifest.mjs'], git: false });
+  function manifest(pkg, { visibility = 'public', files = {}, cargo } = {}) {
+    const root = project({ scripts: ['scripts/check-manifest.mjs', 'scripts/packages.mjs'], git: false });
     write(root, '.baseline.json', JSON.stringify({ repo: 'owner/name', types: ['node'], visibility }));
     if (pkg !== undefined) write(root, 'package.json', typeof pkg === 'string' ? pkg : JSON.stringify(pkg));
     for (const [path, content] of Object.entries(files)) {
       write(root, path, typeof content === 'string' ? content : JSON.stringify(content));
     }
-    const result = spawnSync(process.execPath, [join(root, 'scripts/check-manifest.mjs')], {
+    const args = [join(root, 'scripts/check-manifest.mjs')];
+    if (cargo !== undefined) args.push('--cargo-metadata');
+    const result = spawnSync(process.execPath, args, {
       cwd: scratch,
       encoding: 'utf8',
+      input: typeof cargo === 'function' ? cargo(root) : cargo,
     });
     const fails = result.stderr.split('\n').filter(Boolean);
     assert.equal(result.status, fails.length > 0 ? 1 : 0, result.stderr);
@@ -599,7 +655,7 @@ describe('check-manifest.mjs', () => {
   });
 
   it('reports each publishable field', () => {
-    const pkg = { ...rootPackage, private: false, name: 'a', repository: 'https://github.com/other/repo' };
+    const pkg = { ...rootPackage, private: false, version: '1.0.0', name: 'a', repository: 'https://github.com/other/repo' };
     assert.deepEqual(manifest(pkg), at('package.json', 'name', 'repository'));
   });
 
@@ -614,6 +670,7 @@ describe('check-manifest.mjs', () => {
     const expected = [
       ...at('packages/c/package.json', 'name', 'license', 'funding', 'repository'),
       ...at('tools/cli/package.json', 'funding'),
+      ...at('packages/c/package.json', 'version'),
     ];
     const workspaces = ['packages/*', './tools/cli/', 'missing/*'];
     assert.deepEqual(manifest({ ...rootPackage, workspaces }, { files }), expected);
@@ -628,6 +685,65 @@ describe('check-manifest.mjs', () => {
       );
     }
     assert.deepEqual(manifest({ ...rootPackage, workspaces: 'packages/*' }), at('package.json', 'workspaces'));
+  });
+
+  // `cargo metadata` output for members given as [directory, version].
+  const metadata = (...members) => (root) =>
+    JSON.stringify({
+      workspace_members: members.map(([dir]) => dir),
+      packages: members.map(([dir, version]) => ({ id: dir, version, manifest_path: join(root, dir, 'Cargo.toml') })),
+    });
+
+  it('requires one version across packages', () => {
+    const files = {
+      'packages/a/package.json': publishable,
+      'packages/b/package.json': { ...publishable, version: '1.2.4' },
+      'packages/c/package.json': { private: true, version: '9.9.9' },
+    };
+    const workspaces = ['packages/*'];
+    assert.deepEqual(
+      manifest({ ...rootPackage, workspaces }, { files }),
+      at('packages/b/package.json', 'version 1.2.4, expected 1.2.3'),
+    );
+    assert.deepEqual(
+      manifest({ ...rootPackage, workspaces, version: '1.2.4' }, { files }),
+      at('packages/a/package.json', 'version 1.2.3, expected 1.2.4'),
+    );
+  });
+
+  it('compares Cargo members with --cargo-metadata', () => {
+    const pkg = { ...rootPackage, version: '1.2.3' };
+    assert.deepEqual(manifest(pkg, { cargo: metadata(['crates/a', '1.2.3']) }), []);
+    assert.deepEqual(
+      manifest(pkg, { cargo: metadata(['crates/a', '1.2.3'], ['crates/b', '2.0.0']) }),
+      at('crates/b/Cargo.toml', 'version 2.0.0, expected 1.2.3'),
+    );
+    assert.deepEqual(
+      manifest(rootPackage, { cargo: metadata(['a', '1.0.0'], ['b', '1.0.1']) }),
+      at('b/Cargo.toml', 'version 1.0.1, expected 1.0.0'),
+    );
+  });
+
+  it('rejects Cargo metadata that is not JSON', () => {
+    assert.deepEqual(manifest(rootPackage, { cargo: '' }), at('cargo metadata', 'invalid JSON'));
+  });
+
+  it('fails check.node.sh on a mismatch from cargo', () => {
+    const root = project({
+      scripts: ['scripts/check.node.sh', 'scripts/check-manifest.mjs', 'scripts/packages.mjs'],
+      git: false,
+    });
+    write(root, '.baseline.json', JSON.stringify({ repo: 'owner/name', types: ['node', 'rust'], visibility: 'public' }));
+    write(root, 'package.json', JSON.stringify({ ...rootPackage, version: '1.2.3' }));
+    write(root, 'Cargo.toml', '[workspace]\n');
+    const tools = stubs('yarn', 'cargo');
+    const member = { id: 'a', version: '2.0.0', manifest_path: join(root, 'Cargo.toml') };
+    write(tools.dir, 'metadata.json', JSON.stringify({ workspace_members: ['a'], packages: [member] }));
+    write(tools.dir, 'cargo', '#!/bin/sh\ncat "$(dirname "$0")/metadata.json"\n');
+    const result = run(root, 'scripts/check.node.sh', { stubs: tools.dir, cwd: scratch, env: { STUB_LOG: tools.log } });
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(result.fails, ['FAIL: Cargo.toml: version 2.0.0, expected 1.2.3']);
+    assert.deepEqual(tools.lines(), []);
   });
 
   it('reports missing or invalid files', () => {

@@ -197,7 +197,7 @@ describe('manifest', () => {
           'cliff.toml',
           'docs/CONVENTIONS.md',
           'scripts/check.sh',
-          ...(types.includes('node') ? ['scripts/check.node.sh', 'scripts/check-manifest.mjs'] : []),
+          ...(types.includes('node') ? ['scripts/check.node.sh', 'scripts/check-manifest.mjs', 'scripts/packages.mjs'] : []),
           ...(types.includes('rust') ? ['scripts/check.rust.sh'] : []),
           ...(visibility === 'public' ? ['SECURITY.md'] : []),
         ].sort();
