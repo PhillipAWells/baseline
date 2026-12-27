@@ -6,11 +6,11 @@ This repository is public. It must never contain private information, private re
 
 | Part | Iteration | Status |
 | --- | --- | --- |
-| Shared files, `init`, `sync`, `status`, hand-edit checks | 1 | Contract below (sections 1 to 14) |
-| CI and maintenance workflows, Dependabot, repository settings, `fleet` | 2 | Planned (section 15) |
-| Release workflows, publish gate, cleanup | 3 | Planned (section 15) |
+| Shared files, `init`, `sync`, `status`, hand-edit checks | 1 | Released in `v0.1.0` (sections 1 to 14) |
+| CI and maintenance workflows, Dependabot, repository settings, `fleet` | 2 | Contract below (sections 10, 11 and 15) |
+| Release workflows, publish gate, cleanup | 3 | Planned (section 15.6) |
 
-Planned sections record the approved design. They are made exact when their iteration starts.
+A planned section records the approved design. It is made exact when its iteration starts.
 
 ## 1. Requirements and layout
 
@@ -28,8 +28,12 @@ shared/templates/          rendered files
 shared/seed/               files created once
 scripts/baseline.mjs       command-line entry point
 scripts/lib/*.mjs          library and command modules
+scripts/maintenance.mjs    entry point of the maintenance workflow
+scripts/node-schedule.mjs  checks the tested Node versions against the release schedule
+settings.json              desired GitHub repository settings
 test/*.test.mjs            tests (node --test)
-.github/workflows/         this repository's workflows and, later, the reusable ones
+test/fixtures/             sample projects for the reusable workflows (no JavaScript files)
+.github/workflows/         this repository's workflows and the reusable ones
 ```
 
 Source files avoid names that Git, editors or agents act on inside this repository: `gitignore`, `gitattributes` and `editorconfig` have no leading dot, and agent instruction sources are not named `AGENTS.md`, `CLAUDE.md` or `GEMINI.md`.
@@ -42,8 +46,8 @@ Source files avoid names that Git, editors or agents act on inside this reposito
   - PATCH: fixes.
 - The first release is `v0.1.0`. `v1.0.0` follows after a pilot project has published successfully.
 - The tool reads `manifest.json` and all source files from the Git objects of the release tag, never from the working tree. The state of the local checkout does not affect what is written.
-- Projects record the version and the commit SHA. Caller workflows (planned) pin the reusable workflows to that SHA.
-- Rulesets on this repository block updating and deleting `v*` tags (planned). This repository controls every project's publish pipeline, so it is the main supply-chain risk.
+- Projects record the version and the commit SHA. Caller workflows pin the reusable workflows to that SHA.
+- Rulesets on this repository block updating and deleting `v*` tags (section 15.5). This repository controls every project's publish pipeline, so it is the main supply-chain risk.
 
 ## 3. File categories
 
@@ -204,6 +208,8 @@ Source: vendor documentation, checked 2026-12-27. Cursor behaviour is from forum
 
 ```text
 node scripts/baseline.mjs <init|sync|status> <project-path> [options]
+node scripts/baseline.mjs settings <owner/repo> [options]
+node scripts/baseline.mjs fleet [options]
 ```
 
 Options for all commands: `--source <dir>` (baseline repository, default the one containing the script), `--no-fetch`, `--help`.
@@ -214,11 +220,11 @@ Errors print `baseline: <message>` to stderr.
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | Success; for `status`, current |
-| 1 | Operation failed: conflict, failed check, Git failure, unexpected error |
-| 2 | Usage error, or invalid config, manifest or lock |
+| 0 | Success; for `status`, current; for `settings` and `fleet`, nothing to report |
+| 1 | Operation failed: conflict, failed check, Git or `gh` failure, refused setting, unexpected error |
+| 2 | Usage error, or invalid config, manifest, lock or settings file |
 | 3 | `status`: behind |
-| 4 | `status`: modified or stale (wins over behind) |
+| 4 | Drift. `status`: modified or stale (wins over behind); `settings`: differences; `fleet`: findings |
 | 5 | `status`: not adopted |
 
 ### 10.1 Change rules (used by `init` and `sync`)
@@ -302,6 +308,54 @@ No state means current. `unmanaged` paths are listed for information and do not 
 
 `version` is `null` when not adopted. For a tag mismatch or unknown commit, `stale` is `["baseline.lock"]`.
 
+### 10.5 `settings`
+
+```text
+settings <owner/repo> [--apply] [--json]
+```
+
+Compares a GitHub repository with `settings.json` (section 15.5), using the `gh` login of the person running it. Without `--apply` it changes nothing. `--apply` applies the differences, reads the settings again and reports what GitHub accepted.
+
+Each item is `{ key, status, expected, actual, reason }`:
+
+| Status | Meaning | Exit |
+| --- | --- | --- |
+| `ok` | Matches | 0 |
+| `applied` | Changed by this run and confirmed | 0 |
+| `differs` | Does not match (check mode) | 4 |
+| `unknown` | GitHub did not return the value (check mode) | 4 |
+| `refused` | GitHub rejected the change or it did not take effect; `reason` says why | 1 |
+| `skipped` | Deliberately not applied because a precondition is missing; `reason` says which | 1 |
+| `advice` | Must be set by hand (empty description or topics) | 0 |
+
+The exit code is the highest-priority one present: 1, then 4, then 0. Items that do not apply to the repository are not listed. `--json` prints `{ "repo": "owner/name", "items": [...] }`; otherwise one line per item that is not `ok`.
+
+### 10.6 `fleet`
+
+```text
+fleet [--owner <login>] [--exclude <owner/repo>]... [--enable-schedules] [--json]
+```
+
+Reports every repository of an owner. It runs only on the maintainer's machine: with `GITHUB_ACTIONS=true` it exits 2, because its output names private repositories. It never runs code from a repository it inspects.
+
+- `--owner` defaults to the `gh` login. Repositories: `gh repo list <owner> --no-archived --source --limit 1000` (no forks). The baseline source repository (slug of its `origin`) and `--exclude` entries are skipped.
+- Each repository is cloned into a temporary directory with `gh repo clone <slug> <dir> -- --quiet --depth 1 --branch dev` and removed afterwards. Without a `dev` branch, the default branch is cloned and `no-dev-branch` is reported.
+- The clone is inspected with `inspect` (section 11).
+- For adopted repositories only: the settings are checked, and the workflows are read with `gh api repos/<slug>/actions/workflows`.
+
+| State | Meaning | Affects exit |
+| --- | --- | --- |
+| `behind`, `modified`, `stale` | As in `status` | yes |
+| `outdated-dependencies` | A pinned Git tag has a newer release | yes |
+| `settings` | A settings item is `differs` or `unknown` | yes |
+| `schedule-missing` | No `.github/workflows/maintenance.yml` on the default branch, and the path is not `unmanaged` | yes |
+| `schedule-disabled` | That workflow is not `active` | yes |
+| `no-dev-branch` | No `dev` branch | yes |
+| `not-adopted`, `empty` | Not a baseline project, or no commits | no |
+| `error` | The repository could not be inspected; the others still are | exit 1 |
+
+No state means current. `--enable-schedules` runs `gh workflow enable maintenance.yml -R <slug>` where the state is `disabled_inactivity`, never where it was disabled by hand. Exit: 1 if any `error`, else 4 if any state that affects the exit, else 0. `--json` prints `[{ "repo", "version", "states", "details" }]`, where `details` is a list of strings.
+
 ## 11. Library modules
 
 ES modules, named exports only. `read` is `(path) => string | null`, reading a project file as UTF-8. `Lock` is `{ version, commit, entries: [{ hash, category, path }] }`. `Config` is the object of section 5 with `unmanaged` always present. `Markers` is `{ begin, end }`.
@@ -361,9 +415,41 @@ ES modules, named exports only. `read` is `(path) => string | null`, reading a p
 - `findModified(lock, read) -> string[]`
 - `findStale(lock, expected) -> string[]`: paths whose `(hash, category, path)` differ between `lock` and `nextLock(expected)`.
 
+### `scripts/lib/gh.mjs`
+
+- `gh(args, { input, allowFailure = false } = {}) -> { status, stdout, stderr }`: the `gh` CLI, synchronous, no shell. A missing `gh` or, unless `allowFailure`, a non-zero status throws `BaselineError`.
+- `api(run, path, { method = 'GET', body } = {}) -> { ok, httpStatus, data }`: calls `run(['api', '--method', method, path, ...], { input, allowFailure: true })`, sending `body` as JSON with `--input -`. `data` is the parsed JSON or `null`. `ok` is false for a non-zero status or a GraphQL response with `errors` (path `graphql`). `httpStatus` is `null` when `ok`, else the number in the `HTTP nnn` text of `stderr`, or `null`.
+
+Every function that reaches GitHub takes the `gh` function as a parameter, so tests pass a fake.
+
+### `scripts/lib/git-deps.mjs`
+
+- `parseGitDeps(text, owner) -> [{ name, repo, tag }]`: dependencies in `Cargo.toml` text with `git = "https://github.com/<owner>/<repo>[.git]"` and a `tag`. Both the inline-table form and the `[...dependencies.<name>]` table form, including `workspace.dependencies`. Owner compared ignoring case; comment lines ignored; `rev` and `branch` pins ignored.
+- `checkGitDeps(project, owner, { listTags } = {}) -> { outdated: [{ file, name, repo, tag, latest }], unchecked: [{ file, name, repo }] }`: reads every tracked `Cargo.toml`. `latest` is the highest `vX.Y.Z` tag of the repository. `listTags(url) -> string[] | null` defaults to `git ls-remote --tags --refs` with `GIT_TERMINAL_PROMPT=0` and `GCM_INTERACTIVE=never`; `null` (unreadable) puts the dependency in `unchecked`.
+
+### `scripts/lib/report.mjs`
+
+- `ISSUE_TITLE = 'Baseline drift'`
+- `inspect({ project, source, latest }) -> { status, error, deps }`: `status` is the result of `evaluate`, or `null` with `error` set to the message when it throws. `deps` is the result of `checkGitDeps` for the owner in `.baseline.json`, empty when that file cannot be read.
+- `hasFindings(report) -> boolean`: any state, an error, or an outdated dependency. `unchecked` alone is not a finding.
+- `renderIssue(report) -> string`: Markdown without timestamps, so an unchanged report gives identical text.
+- `syncIssue({ gh, repo, report }) -> 'created' | 'updated' | 'unchanged' | 'closed' | 'none'` (section 15.3).
+
+### `scripts/lib/settings.mjs`
+
+- `parseDesired(text) -> object`: validates `settings.json`; unknown keys are errors (exit 2).
+- `checkSettings({ gh, repo, desired }) -> Item[]`
+- `applySettings({ gh, repo, desired }) -> Item[]`
+- `options`, `run` (command module).
+
+### `scripts/lib/fleet.mjs`
+
+- `survey({ gh, source, latest, owner, exclude, desired, enableSchedules }) -> [{ repo, version, states, details }]`
+- `options`, `run` (command module).
+
 ### Command modules
 
-`scripts/lib/init.mjs`, `sync.mjs` and `status.mjs` each export `options` (a `node:util` `parseArgs` option map for their own options) and `async run(positionals, values) -> number` (the exit code). `status.mjs` also exports `evaluate({ project, source, latest })` returning the `--json` object. They also hold the helpers the commands share. `scripts/baseline.mjs` parses arguments, dispatches, and turns a `BaselineError` into its message and exit code.
+`scripts/lib/init.mjs`, `sync.mjs`, `status.mjs`, `settings.mjs` and `fleet.mjs` each export `options` (a `node:util` `parseArgs` option map for their own options) and `async run(positionals, values) -> number` (the exit code). `status.mjs` also exports `evaluate({ project, source, latest })` returning the `--json` object. They also hold the helpers the commands share. `scripts/baseline.mjs` parses arguments, dispatches, and turns a `BaselineError` into its message and exit code.
 
 ## 12. Check scripts
 
@@ -431,6 +517,9 @@ Fails when the working tree is not clean, then runs `scripts/check.sh`. Each clo
 | `shared/rust/gitignore` | `target/` |
 | `shared/common/cliff.toml` | git-cliff config; no contributor or thank-you sections; a `Dependencies` group for `chore(deps)`, `build(deps)`, `chore(deps-dev)` and `build(deps-dev)` placed before the skip rule; `@name` and `@scope/name` wrapped in backticks so release notes mention no GitHub users |
 | `shared/templates/SECURITY.md` | Latest release supported; private vulnerability reporting link for `@@repo@@` |
+| `shared/templates/ci/{header,node,rust}.yml` | `.github/workflows/ci.yml` (section 15.2) |
+| `shared/templates/maintenance.yml` | `.github/workflows/maintenance.yml` (section 15.2) |
+| `shared/templates/dependabot/{header,node,rust}.yml` | `.github/dependabot.yml` (section 15.2) |
 | `shared/seed/README.public.md` | Title, description, badges (native workflow badges plus shields.io), installation, usage, license |
 | `shared/seed/README.private.md` | Same sections; native workflow badges and static badges only |
 | `shared/seed/CHANGELOG.md` | The `cliff.toml` header |
@@ -445,31 +534,54 @@ This repository uses its own files: root copies of verbatim files are identical 
 - `node --test`, no test dependencies.
 - Each test creates its own repositories under a unique `fs.mkdtemp` directory, including any `.worktrees`, and removes it.
 - Git runs isolated from user configuration: `GIT_CONFIG_GLOBAL` set to an empty temporary file, `GIT_CONFIG_NOSYSTEM=1`, and author and committer variables set to test values.
-- Tests run on Windows and Linux. External tools (`yarn`, `cargo`, `gh`) are replaced by stubs on `PATH`.
+- Tests run on Windows and Linux, and CI runs them on both (section 15.7). No test needs the network.
+- Tools run by shell scripts (`yarn`, `cargo`) are replaced by stubs on `PATH`. `gh` is injected as a function (section 11), because Node on Windows cannot start a script stub.
+- `test/fixtures/` contains no `.js`, `.mjs` or `.cjs` file, because `node --test` would run it.
 
-## 15. Planned design
+## 15. CI, drift, repository setup and release
 
-### 15.1 Project types and CI
+### 15.1 Reusable checks workflow
 
-| Type | CI |
-| --- | --- |
-| `node` | `scripts/check.sh` on Node 22, 24 and 26 (all LTS lines not end-of-life) |
-| `rust` | `scripts/check.sh` on latest stable with `rustfmt` and `clippy` |
-| none | `scripts/check.sh`, one job |
+`.github/workflows/checks.yml` (`on: workflow_call`) serves every project type, so that a project with both types sets up both toolchains in one job. A public reusable workflow can be called from private repositories ([docs](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations)).
 
-- Node 22 reaches end of life on 2027-04-30 ([schedule](https://raw.githubusercontent.com/nodejs/Release/main/schedule.json)). The version list is a default in the reusable workflow; a weekly job here fails when it no longer matches the schedule.
-- Node 25 and later do not ship Corepack ([release notes](https://nodejs.org/blog/release/v25.0.0)). CI installs a pinned Corepack with npm before `corepack enable`.
-- One version per repository: all packages of a monorepo release in lockstep. git-cliff writes notes for both types; Nx release is not used.
+| Input | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `node` | boolean | `false` | Set up Node and Corepack; one job per entry of `node-versions` |
+| `rust` | boolean | `false` | Set up latest stable Rust with `rustfmt` and `clippy` |
+| `node-versions` | string (JSON array) | `'["22","24","26"]'` | All LTS lines not end-of-life |
+| `working-directory` | string | `.` | Project root within the repository |
 
-### 15.2 Reusable workflows and callers
+- `permissions: contents: read`. `runs-on: ubuntu-latest`. `fail-fast: false`.
+- Matrix: `node: ${{ fromJSON(inputs.node && inputs.node-versions || '[""]') }}`, so without `node` there is one job and no Node setup.
+- Steps: checkout with `persist-credentials: false`; `setup-node` with `package-manager-cache: false`; `npm install -g corepack@0.37.0` and `corepack enable`; `rustup toolchain install stable --profile minimal --component rustfmt,clippy` and `rustup default stable`; `sh scripts/check.sh` in the working directory.
+- Node 25 and later do not ship Corepack ([release notes](https://nodejs.org/blog/release/v25.0.0)). Corepack 0.37.0 requires Node `^22.22.2 || ^24.15.0 || >=26.0.0` ([registry](https://registry.npmjs.org/corepack/latest)).
+- Node 22 reaches end of life on 2027-04-30 ([schedule](https://raw.githubusercontent.com/nodejs/Release/main/schedule.json)).
 
-Reusable workflows live in `.github/workflows/`: `node-checks.yml`, `rust-checks.yml`, `baseline-maintenance.yml`, `node-release.yml`, `rust-release.yml`. Projects get thin callers, rendered as templates that pin `uses: PhillipAWells/baseline/.github/workflows/<file>@@@commit@@ # @@version@@`. A public reusable workflow can be called from private repositories ([docs](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations)).
+**Action pinning.** In every workflow of this repository, third-party actions are pinned by full commit SHA with a version comment (`uses: owner/action@<sha> # vN.N.N`). Local `./` references need no pin. A test enforces this.
 
-- Third-party actions are pinned by commit SHA.
-- Check workflows have read-only permissions. Inputs: `node-versions` (JSON array, Node only) and `working-directory` (default `.`).
-- Caller `ci.yml`: push to `dev`, pull requests to `dev` and `main`, and manual; a newer run for the same ref cancels the older one. The pull request trigger exists so that Dependabot and contributor changes are tested before merging.
-- Callers and `dependabot.yml` are built from a common fragment plus one fragment per type (manifest concatenation).
-- This repository's CI calls the check workflows on fixtures under `test/fixtures/`.
+### 15.2 Caller and Dependabot templates
+
+All are `template` entries in `manifest.json`, built by concatenating a header with one fragment per type. Every file starts with `# Managed by baseline. Do not edit.` They contain **no third-party `uses:`**: a project's Dependabot would change such a line in a locked file. A baseline reference is written `uses: PhillipAWells/baseline/.github/workflows/<file>@@@commit@@ # @@version@@`.
+
+`ci.yml` (`ci/header.yml`, `ci/node.yml`, `ci/rust.yml`):
+
+- `name: CI`; push to `dev`, pull requests to `dev` and `main`, `workflow_dispatch`.
+- `permissions: contents: read`; `concurrency` group `ci-${{ github.ref }}` with `cancel-in-progress: true`.
+- One job, `check`, calling `checks.yml`. The header ends with `with:` and `working-directory: .`; the type fragments add `node: true` and `rust: true`.
+
+`maintenance.yml`:
+
+- `name: Maintenance`; weekly `schedule` and `workflow_dispatch`.
+- `permissions: contents: read, issues: write`.
+- One job, `drift`, calling `baseline-maintenance.yml`.
+
+`dependabot.yml` (`dependabot/header.yml`, `node.yml`, `rust.yml`):
+
+- Header: `version: 2`, `updates:` and the `github-actions` entry, which ignores `dependency-name: "PhillipAWells/baseline/*"` so that only `sync` changes the pin. Dependabot names a reusable workflow with its path ([source](https://github.com/dependabot/dependabot-core/blob/main/github_actions/lib/dependabot/github_actions/file_parser.rb)).
+- Fragments: one `npm` entry and one `cargo` entry.
+- Every entry: `directory: /`, weekly, `target-branch: dev`, `commit-message` with `prefix: chore` and `include: scope`, and one group of minor and patch updates.
+
+Adopted projects receive these files on their next `sync`. An existing, different file is a conflict: use `--force`, or add the path to `unmanaged`. A project that needs other CI (another runner, system packages) makes `ci.yml` unmanaged and maintains its own pin.
 
 ### 15.3 Drift and updates
 
@@ -480,32 +592,107 @@ Reusable workflows live in `.github/workflows/`: `node-checks.yml`, `rust-checks
 | All repositories, missing workflows, settings | `fleet` on the maintainer's machine | existing `gh` login |
 
 - No new token is needed. There is no central checker: here its public logs would expose private repository names, and elsewhere it would need a long-lived token over every repository.
-- Maintenance workflow: check out the project's `dev`; check out baseline with full history using `job.workflow_repository` and `job.workflow_sha` ([contexts](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts)); run `status --json --no-fetch`; open, update or close a single issue titled `Baseline drift`.
 - Scheduled workflows run only from the default branch, and public repositories have them disabled after 60 days without activity ([docs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)). `fleet` detects and re-enables them.
-- `fleet` lists every non-archived repository (`gh repo list`) as current, behind, modified, stale, not adopted or with settings drift. It never runs in CI.
 - Updates are applied locally with `sync`, not by a bot: a bot would likely need a long-lived token to change workflow files and to run CI on its pull requests.
 - Routine: release baseline, run `fleet`, `sync` each outdated project, merge into `dev`.
 
+**`.github/workflows/baseline-maintenance.yml`** (`on: workflow_call`):
+
+- Inputs: `ref` (string, default `dev`), `dry-run` (boolean, default `false`).
+- No `permissions` block: it uses what the caller grants, so a dry run needs only `contents: read`.
+- Steps: check out the project at `ref` into `project/`; check out baseline into `baseline/` from `job.workflow_repository` at `job.workflow_sha` with `fetch-depth: 0` ([contexts](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts)); set up Node 22; run `node baseline/scripts/maintenance.mjs --project project --repo "$GITHUB_REPOSITORY"` with `GH_TOKEN: ${{ github.token }}`, adding `--dry-run` when set.
+
+**`scripts/maintenance.mjs`**, `--project <dir> --repo <owner/name> [--dry-run]`:
+
+- The source is the checkout containing the script; `latest` is its highest release tag, without fetching.
+- Runs `inspect`, then `syncIssue`. With `--dry-run` it prints the report, never calls `gh` and exits 0.
+- Exit 1 when the report has an `error` (after posting it) or the issue cannot be written; otherwise 0, also with findings.
+- The code is the pinned release, so it evaluates locks written by older releases. If `dev` is synced to a newer release than the workflow on `main` pins and it cannot be read, that appears as `error` in the issue.
+
+**The issue:** only open issues created by `github-actions[bot]` with the exact title `Baseline drift` are touched (`repos/<repo>/issues?state=open&creator=github-actions%5Bbot%5D`, excluding pull requests). With findings: create it, or update the body if it changed. Without findings: comment that the project is current and close it.
+
 ### 15.4 Dependency checks
 
-- Dependabot per type: `github-actions` plus `npm` or `cargo`, weekly, `target-branch: dev`, grouped minor and patch updates, commit prefix `chore` with scope (`chore(deps)`), ignoring `PhillipAWells/baseline*` so that only `sync` changes the pin. Yarn 2 to 4 are supported ([docs](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories)).
+- Dependabot per type, as in section 15.2. Yarn 2 to 4 are supported ([docs](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories)).
 - Dependabot alerts are on; security-update pull requests are off, because they do not follow `target-branch` and would target `main` ([docs](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference)). Fix through `dev`, or a hotfix when urgent.
 - Cargo Git dependencies on the maintainer's repositories: Dependabot updates version-like tags ([source](https://github.com/dependabot/dependabot-core/blob/main/cargo/lib/dependabot/cargo/update_checker.rb)), but not reliably in workspace-root manifests ([issue](https://github.com/dependabot/dependabot-core/issues/13219)). The maintenance workflow also compares pinned tags with `git ls-remote`, including `workspace.dependencies`. Unreadable private repositories are reported as not checked.
 
 ### 15.5 Repository settings and bootstrap
 
-`settings <owner/repo>` reports differences; `--apply` applies them idempotently. The desired state is data in `settings.json`. A setting the API refuses is reported, never skipped silently.
+`settings.json` at the root of this repository is the desired state (command: section 10.5). It is read from the source directory's working tree, not from a tag.
 
-- Default branch `main`; `main` and `dev` exist; merge commits only; delete merged branches (applied after the rulesets so `dev` survives).
-- Pull requests from collaborators only (`pull_request_creation_policy: collaborators_only`, [API](https://docs.github.com/en/rest/repos/repos#update-a-repository)); forking disabled where GitHub allows.
-- Rulesets: no force-push or deletion of `main` and `dev`; no update or deletion of `v*` tags.
-- Default `GITHUB_TOKEN` read-only; Actions cannot approve pull requests; Dependabot alerts on.
-- Public only: secret scanning, push protection, private vulnerability reporting. User-owned private repositories are not eligible for secret scanning ([docs](https://docs.github.com/en/code-security/secret-scanning/introduction/about-secret-scanning)).
-- Description and topics.
+```json
+{
+  "branches": ["main", "dev"],
+  "repository": {
+    "default_branch": "main",
+    "allow_merge_commit": true,
+    "allow_squash_merge": false,
+    "allow_rebase_merge": false,
+    "has_issues": true,
+    "pull_request_creation_policy": "collaborators_only",
+    "delete_branch_on_merge": true
+  },
+  "sponsorships": true,
+  "actions": { "default_workflow_permissions": "read", "can_approve_pull_request_reviews": false },
+  "vulnerabilityAlerts": true,
+  "automatedSecurityFixes": false,
+  "public": { "secretScanning": true, "pushProtection": true, "privateVulnerabilityReporting": true },
+  "organizationPrivate": { "allowForking": false },
+  "rulesets": [
+    {
+      "name": "baseline: protect main and dev",
+      "target": "branch",
+      "enforcement": "active",
+      "bypass_actors": [],
+      "conditions": { "ref_name": { "include": ["refs/heads/main", "refs/heads/dev"], "exclude": [] } },
+      "rules": [{ "type": "deletion" }, { "type": "non_fast_forward" }]
+    },
+    {
+      "name": "baseline: protect version tags",
+      "target": "tag",
+      "enforcement": "active",
+      "bypass_actors": [],
+      "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
+      "rules": [{ "type": "deletion" }, { "type": "update", "parameters": { "update_allows_fetch_and_merge": false } }]
+    }
+  ]
+}
+```
 
-Bootstrap: create the repository (private by default); run the official generator; `init`; push `main` with CI files; create `dev`; `settings --apply`; the user sets `core.hooksPath` and the Junie IDE guidelines path.
+| Item | API (REST paths are under `repos/{owner}/{repo}`) |
+| --- | --- |
+| `repository.*` | `GET` and `PATCH` on the repository ([docs](https://docs.github.com/en/rest/repos/repos#update-a-repository)) |
+| `sponsorships` | GraphQL: read `repository { id hasSponsorshipsEnabled }`; write `updateRepository(input: { repositoryId, hasSponsorshipsEnabled })` ([schema](https://docs.github.com/public/fpt/schema.docs.graphql)). |
+| `public.secretScanning`, `public.pushProtection` | `PATCH` on the repository, `security_and_analysis.{secret_scanning,secret_scanning_push_protection}.status` |
+| `organizationPrivate.allowForking` | `PATCH` on the repository, `allow_forking`; only organization-owned private repositories |
+| `actions.default_workflow_permissions`, `actions.can_approve_pull_request_reviews` | `GET`/`PUT actions/permissions/workflow` ([docs](https://docs.github.com/en/rest/actions/permissions#set-default-workflow-permissions-for-a-repository)) |
+| `actions.sha_pinning_required` (optional key) | `GET`/`PUT actions/permissions`; `PUT` requires `enabled`, so send the current `enabled` and `allowed_actions` with it ([docs](https://docs.github.com/en/rest/actions/permissions#set-github-actions-permissions-for-a-repository)) |
+| `vulnerabilityAlerts` | `GET` (204 on, 404 off), `PUT`/`DELETE vulnerability-alerts` ([docs](https://docs.github.com/en/rest/repos/repos#enable-vulnerability-alerts)) |
+| `automatedSecurityFixes` | `GET`, `PUT`/`DELETE automated-security-fixes` (404 off) |
+| `public.privateVulnerabilityReporting` | `GET`, `PUT`/`DELETE private-vulnerability-reporting` |
+| `rulesets` | `GET`/`POST rulesets`, `GET`/`PUT rulesets/{id}`, matched by name; other rulesets are left alone ([docs](https://docs.github.com/en/rest/repos/rules)) |
+| `branches` | `GET branches/{branch}`; a missing branch is reported, not created |
 
-### 15.6 Release
+Rules:
+
+- Visibility and owner type come from the repository itself.
+- Apply order: repository settings except `delete_branch_on_merge`, sponsorships, actions, alerts, security fixes, public items, rulesets, then `delete_branch_on_merge`.
+- `delete_branch_on_merge` is `skipped` unless the branch ruleset is in place afterwards, because a merged `dev` to `main` pull request would delete `dev`.
+- `default_branch` is `skipped` while `main` does not exist.
+- A refused setting is reported, never skipped silently, and the remaining items are still applied. If rulesets are refused, branch protection is set by hand.
+- `sponsorships` shows the Sponsor button. `.github/FUNDING.yml` does not turn it on: the setting was off on this repository although the file exists.
+- `actions.sha_pinning_required` is supported but not in `settings.json`: turning it on makes every workflow that uses an action by tag fail, so it follows the pinning of a repository's own workflows.
+- User-owned private repositories are not eligible for secret scanning ([docs](https://docs.github.com/en/code-security/secret-scanning/introduction/about-secret-scanning)).
+- Description and topics are per project: empty ones are `advice`.
+
+`--apply` changes a repository on GitHub, so an agent runs it only when the user asks.
+
+Bootstrap: create the repository (private by default); run the official generator; `init`; push `main` with CI files; create `dev`; `settings --apply`; the user sets `core.hooksPath` and the Junie IDE guidelines path. Nothing here requires deleting a remote branch by hand.
+
+### 15.6 Release (planned, iteration 3)
+
+One version per repository: all packages of a monorepo release in lockstep. git-cliff writes notes for both types; Nx release is not used. Reusable workflows `node-release.yml` and `rust-release.yml`, with a templated caller.
 
 One caller, `release.yml`, triggers on exactly `v[0-9]+.[0-9]+.[0-9]+` and `v[0-9]+.[0-9]+.[0-9]+-dev.[0-9]+`; the reusable workflow takes the channel from the tag. It grants `contents: write` and `id-token: write`. One file is used because npm trusted publishing validates the caller's file name, and a new trusted publisher expires unless used within 2 days ([npm docs](https://docs.npmjs.com/trusted-publishers)). The release badge therefore also reflects dev releases. Workflows accept a `dry-run` input.
 
@@ -528,6 +715,17 @@ One caller, `release.yml`, triggers on exactly `v[0-9]+.[0-9]+.[0-9]+` and `v[0-
 2. Print the `npm trust github` command for `release.yml` with publish permission.
 3. The maintainer runs it and `npm trust list`; both need 2FA and npm 11.15 or later ([docs](https://docs.npmjs.com/cli/v11/commands/npm-trust)).
 4. Tag within 2 days. `gate` itself publishes and tags nothing.
+
+### 15.7 This repository's own CI
+
+- `ci.yml` (push to `dev`, pull requests to `dev` and `main`, manual):
+  - `check`: `scripts/check.sh` on `ubuntu-latest` with Node 22, 24 and 26.
+  - `check-windows`: the same on `windows-latest` with Node 24, `shell: bash`. The tool runs on the maintainer's Windows machine, and some tests only run there. Standard runners are free for public repositories ([billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)).
+  - `fixtures-node`, `fixtures-rust`: call `./.github/workflows/checks.yml` on `test/fixtures/node-app` and `rust-app`. A fixture is a minimal project with its own stub `scripts/check.sh` and no dependencies or shared files; the shared scripts are covered by the tests.
+  - `maintenance-dry-run`: calls `./.github/workflows/baseline-maintenance.yml` with `dry-run: true`.
+- `maintenance.yml` (weekly, manual): `node scripts/node-schedule.mjs` fails when the `node-versions` default of `checks.yml` or the matrix of `ci.yml` differs from the LTS lines that have started and not ended in the [release schedule](https://raw.githubusercontent.com/nodejs/Release/main/schedule.json). `--schedule <file>` reads a local copy. It exports `supportedLts(schedule, date) -> number[]` and `declaredVersions(yamlText) -> number[]`.
+- `dependabot.yml`: `github-actions` only, with scoped commit prefix and grouping as in section 15.2.
+- `release.yml`: unchanged except for action pinning.
 
 ## 16. Repository rules
 
@@ -558,22 +756,24 @@ These apply to every project. Core rules are in the `AGENTS.md` block; detail is
 - **CI:** `dev` pushes and pull requests to `dev` or `main` run checks; tags run releases; other work-branch pushes run nothing. CI is the authority.
 - **Publishing:** npm scope `@pawells`; public packages `--access public`, private `restricted`; trusted publishing only; publish gate before every tag.
 - **Dependencies and security:** as in section 15.4; public repositories have `SECURITY.md`; secret scanning where available.
-- **Files:** `.gitignore`, `.editorconfig`, `.gitattributes` (LF); `.github/FUNDING.yml`; `README.md` with title, description, badges, installation, usage, license; badge rules for public and private; repository topics and matching npm `keywords`.
+- **Files:** `.gitignore`, `.editorconfig`, `.gitattributes` (LF); `.github/FUNDING.yml`, with the repository's sponsorship button enabled; `README.md` with title, description, badges, installation, usage, license; badge rules for public and private; repository topics and matching npm `keywords`.
 - **Licensing:** public `MIT`; private `UNLICENSED` with "All rights reserved".
 - **Setup per clone:** `git config core.hooksPath .githooks`; Junie IDE guidelines path `AGENTS.md`. Never enable hooks through global Git config.
 - **Shared files:** change them in baseline and `sync`, or list the path in `unmanaged`.
 
 ## 17. Deferred
 
-Shared TypeScript and lint presets; asserting `Cargo.toml` fields; container registry cleanup automation; deployment; Rust binary assets; CI build caching; Dependabot cooldown; CI tokens for private-to-private dependencies; automatic merge of syncs; scheduling `fleet`; releasing repositories with both Node and Rust.
+Per-project CI options (runner, system packages) in `.baseline.json`; automatic branch-protection fallback; shared TypeScript and lint presets; asserting `Cargo.toml` fields; container registry cleanup automation; deployment; Rust binary assets; CI build caching; Dependabot cooldown; CI tokens for private-to-private dependencies; automatic merge of syncs; scheduling `fleet`; releasing repositories with both Node and Rust.
 
 ## 18. Not verified
 
 - Rulesets on GitHub Pro private repositories. If refused, branch protection (included in Pro) is the fallback.
 - Disabling forks on user-owned private repositories.
 - That `GITHUB_TOKEN` cannot push workflow files (community reports only).
-- The Dependabot `ignore` name format for reusable workflows.
+- That the Dependabot `ignore` wildcard matches the reusable workflow names in practice.
 - Dependabot updating Cargo Git tags in practice.
+- `job.workflow_sha` and `job.workflow_repository` in a run of the maintenance workflow, installing the pinned Corepack over a bundled one on hosted runners, and the Windows runner passing the tests. The first CI run shows these.
+- That `gh api` reports failures as `HTTP nnn` in its error text, that reading a repository returns `pull_request_creation_policy`, and that the sponsorship toggle can be set on private repositories.
 - OIDC and provenance with `npm publish <tarball>` from a separate job.
 - npm refusing an implicit `latest` for an older version, and provenance needing a matching `repository` field.
 - git-cliff output for dev tags, and its postprocessor wrapping `@` names.
