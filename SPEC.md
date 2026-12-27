@@ -8,9 +8,9 @@ This repository is public. It must never contain private information, private re
 | --- | --- | --- |
 | Shared files, `init`, `sync`, `status`, hand-edit checks | 1 | Released in `v0.1.0` (sections 1 to 14) |
 | CI and maintenance workflows, Dependabot, repository settings, `fleet` | 2 | Released in `v0.1.1` (sections 10, 11 and 15) |
-| Release workflows, publish gate, cleanup, pilot fixes | 3 | Designed, ships in `v0.2.0` (sections 10 to 16) |
+| Release workflows, publish gate, cleanup, pilot fixes | 3 | Ships in `v0.2.0` (sections 10 to 16) |
 
-A planned section records the approved design. It is made exact when its iteration starts. Until `v0.2.0` is released, this document describes `v0.2.0`, which the code may not yet implement.
+This document describes `v0.2.0`.
 
 ## 1. Requirements and layout
 
@@ -213,9 +213,9 @@ node scripts/baseline.mjs settings <owner/repo> [options]
 node scripts/baseline.mjs fleet [options]
 ```
 
-Options for all commands: `--source <dir>` (baseline repository, default the one containing the script), `--no-fetch`, `--help`.
+Options for all commands: `--source <dir>` (baseline repository, default the one containing the script), `--no-fetch`, `--help`. `gate` accepts `--source` and `--no-fetch` and ignores them.
 
-Unless `--no-fetch` is given, tags are fetched in the source repository when it has an `origin` remote; a failed fetch prints a warning and continues. The latest version is the highest tag matching `^v\d+\.\d+\.\d+$`. No such tag is an error (exit 2).
+`init`, `sync`, `status` and `fleet` need a release. Unless `--no-fetch` is given, they fetch tags in the source repository when it has an `origin` remote; a failed fetch prints a warning and continues. The latest version is the highest tag matching `^v\d+\.\d+\.\d+$`. No such tag is an error (exit 2).
 
 Errors print `baseline: <message>` to stderr.
 
@@ -261,7 +261,7 @@ init <path> [--repo <owner/name>] [--type node|rust]... [--visibility public|pri
 - With only `baseline.lock`, it is used as the current lock of section 10.1.
 - With both `.baseline.json` and `baseline.lock` present, it exits 2 and says to use `sync`.
 - With only `.baseline.json`, that config is used and the config options are rejected.
-- Otherwise `--visibility` is required, `--type` may repeat (default none), and `--repo` defaults to the slug parsed from the `origin` URL (`https://github.com/o/n[.git]` or `git@github.com:o/n[.git]`).
+- Otherwise `--visibility` is required, `--type` may repeat (default none), and `--repo` defaults to the slug of a GitHub `origin`: `https://github.com/o/n`, `ssh://git@github.com/o/n` or `git@github.com:o/n`, each with or without `.git`. Credentials in the URL are ignored and never printed.
 - Writes the files, `.baseline.json` and `baseline.lock`. It does not commit, and stages only executable files (at present `.githooks/pre-push`, which is how Git records the executable bit on Windows). Everything else is left unstaged.
 - Prints the staged paths and the steps left to the user: `git config core.hooksPath .githooks`, and the Junie IDE guidelines path.
 
@@ -276,6 +276,7 @@ sync <path> [--to vX.Y.Z] [--force] [--in-place] [--worktree-root <dir>]
 
 - `<path>` must be the root of a Git working tree. Requires an adopted project (exit 2 otherwise). `--to` may name an older version to roll back.
 - `--repo` changes `repo` in `.baseline.json` (after a repository rename or transfer), renders the templates with it and stages `.baseline.json`. The value is validated as in section 5. When it differs from the current `repo`, the run does not end early as already current. It applies the target release, so without `--to` it also updates to the latest one.
+- Without `--repo`, a renamed project (section 10.4) gets the `renamed:` line, whether or not `sync` applies a version. The exit code is unchanged.
 - `--no-commit` writes and stages the changes, then stops: no `scripts/check.sh`, no commit. It keeps the worktree and prints its path and the commands to finish. Use it when the change needs edits by hand in the same commit, such as `repository.url` in `package.json` after a rename.
 - Default mode:
   1. Fetch `origin` in the project unless `--no-fetch`; a failed fetch prints a warning and continues. A local `dev` branch is required, and if `origin/dev` exists and is not an ancestor of `dev`, exit 1.
@@ -303,7 +304,7 @@ Reads the working tree and changes nothing in the project.
 | `behind` | Lock version is lower than the latest release |
 | `renamed` | `origin` is a GitHub repository other than `repo` in `.baseline.json`, ignoring case |
 
-`renamed` has exit code 4, and in text mode the line `renamed: .baseline.json has <repo>, origin is <slug>; run sync --repo <slug>`. A project without `origin`, or whose `origin` is not a `github.com` URL (`https://`, `git@` or `ssh://`), is never `renamed`. A checkout whose `origin` still has the old URL is not detected; `fleet` and the maintenance workflow clone by the new name and do detect it.
+`renamed` has exit code 4, and in text mode the line `renamed: .baseline.json has <repo>, origin is <slug>; run sync --repo <slug>`. A project without `origin`, or whose `origin` is not a GitHub URL in one of the forms of section 10.2, is never `renamed`. A checkout whose `origin` still has the old URL is not detected; `fleet` and the maintenance workflow clone by the new name and do detect it.
 
 No state means current. `unmanaged` paths are listed for information and do not affect the exit code.
 
@@ -313,7 +314,7 @@ No state means current. `unmanaged` paths are listed for information and do not 
 { "version": "v0.1.0", "latest": "v0.2.0", "states": ["behind"], "modified": [], "stale": [], "unmanaged": [] }
 ```
 
-`version` is `null` when not adopted. For a tag mismatch or unknown commit, `stale` is `["baseline.lock"]`.
+`version` is `null` when not adopted. For a tag mismatch or unknown commit, `stale` is `["baseline.lock"]`. A renamed project has `renamed` in `states`; the two slugs are not in the JSON.
 
 ### 10.5 `settings`
 
@@ -323,7 +324,7 @@ settings <owner/repo> [--apply] [--json]
 
 Compares a GitHub repository with `settings.json` (section 15.5), using the `gh` login of the person running it. Without `--apply` it changes nothing. `--apply` applies the differences, reads the settings again and reports what GitHub accepted.
 
-Each item is `{ key, status, expected, actual, reason }`. With `--apply` it also has `previous`, the value read before anything was changed. A ruleset item that is not `ok` also has `fields`: which of `target`, `enforcement`, `bypass_actors`, `conditions` and `rules` differ, compared in normalized form.
+Each item is `{ key, status, expected, actual, reason }`. With `--apply` it also has `previous`, the value read before anything was changed. A ruleset item that is not `ok` also has `fields`: which of `target`, `enforcement`, `bypass_actors`, `conditions` and `rules` differ, compared in normalized form; for `applied`, the fields the run changed. A ruleset that does not exist lists all five. One that could not be read has an empty `fields`, and only its `reason` explains it. `previous` is `null` when the value could not be read or the ruleset did not exist.
 
 | Status | Meaning | Exit |
 | --- | --- | --- |
@@ -343,7 +344,7 @@ applied: repository.allow_squash_merge: true -> false
 differs: rulesets.baseline: protect main and dev: rules: expected [...], actual [...]
 ```
 
-Lists and objects are printed as JSON. A ruleset has one `field: expected, actual` part per entry of `fields`; one that does not exist at all says `does not exist`. When every item is `ok` or `advice`, the line `all settings match: <owner/repo>` is printed (after any `advice` lines).
+Lists and objects are printed as JSON, and a value that could not be read as `unknown`. A ruleset has one part per entry of `fields` (`<field>: expected <value>, actual <value>`, or `<field>: <previous> -> <actual>` when applied). One that does not exist says `does not exist`, one that the run created says `does not exist -> created`, and an unreadable one prints only the reason. When every item is `ok` or `advice`, the line `all settings match: <owner/repo>` is printed (after any `advice` lines).
 
 ### 10.6 `fleet`
 
@@ -369,7 +370,7 @@ Reports every repository of an owner. It runs only on the maintainer's machine: 
 | `not-adopted`, `empty` | Not a baseline project, or no commits | no |
 | `error` | The repository could not be inspected; the others still are | exit 1 |
 
-No state means current. `--enable-schedules` runs `gh workflow enable maintenance.yml -R <slug>` where the state is `disabled_inactivity`, never where it was disabled by hand. Exit: 1 if any `error`, else 4 if any state that affects the exit, else 0. `--json` prints `[{ "repo", "version", "states", "details" }]`, where `details` is a list of strings.
+No state means current. `--enable-schedules` runs `gh workflow enable maintenance.yml -R <slug>` where the state is `disabled_inactivity`, never where it was disabled by hand. Exit: 1 if any `error`, else 4 if any state that affects the exit, else 0. `--json` prints `[{ "repo", "version", "states", "details" }]`, where `details` is a list of strings. A `renamed` repository has the `renamed:` line of section 10.4 among its details.
 
 ### 10.7 `gate`
 
@@ -379,21 +380,24 @@ gate <path>
 
 The publish gate, run before any release or dev release tag, on the maintainer's machine with the local `npm` login. It publishes, configures and tags nothing.
 
-1. Read `.baseline.json` and the publishable packages (`shared/node/scripts/packages.mjs`). With none, print `no npm packages to publish` and exit 0.
-2. A package name not matching `^@pawells/[a-z0-9._-]+$` is an error (exit 2).
-3. For a private project, `npm whoami` must succeed (exit 1), because a private package is invisible without a login.
-4. `npm view <name> name` for each package. A missing one (`E404`) is reported with the instruction to publish it once by hand (suggested version `0.0.0`, `--access` by visibility). Any other failure is reported as not checked.
-5. For each package that exists, print the two commands for the maintainer to run (both need 2FA and `npm` 11.15 or later, [docs](https://docs.npmjs.com/cli/v11/commands/npm-trust)):
+1. Read `.baseline.json`; a missing or invalid one is an error (exit 2). With the type `node`, read the packages (`shared/node/scripts/packages.mjs`); a discovery problem is an error (exit 2). With no publishable package, print `no npm packages to publish` and exit 0 without running `npm`.
+2. Every publishable name must match `^@pawells/[a-z0-9._-]+$` (exit 2). All names are checked before `npm` runs.
+3. For a private project only, `npm whoami` must succeed (exit 1), because a private package is invisible without a login.
+4. Warn on standard error when `.github/workflows/release.yml` is missing, and when `npm` is older than 11.15 or its version cannot be read. Warnings do not change the exit code.
+5. Run `npm view <name> name` for each package.
+   - **Exists:** print the two commands for the maintainer to run:
 
-   ```sh
-   npm trust github <name> --repo <repo> --file release.yml --allow-publish
-   npm trust list <name>
-   ```
+     ```sh
+     npm trust github <name> --repo <repo> --file release.yml --allow-publish
+     npm trust list <name>
+     ```
 
-   and the reminder that a new trusted publisher expires unless a publish succeeds within 2 days ([docs](https://docs.npmjs.com/trusted-publishers)).
-6. Warn when `.github/workflows/release.yml` is missing or `npm` is older than 11.15.
+     A package has one trusted publisher ([docs](https://docs.npmjs.com/cli/v11/commands/npm-trust)), so also print that one naming another repository or file is replaced: `npm trust revoke <name> --id <id>`, then `npm trust github` again. When the `repository.url` of the published package names a GitHub repository other than `repo` (ignoring case), print a warning with both.
+   - **`E404`:** report it as not found, and that `npm` also answers 404 for a private package that the login cannot see or has no access to. Print the instruction to publish it once by hand: version `0.0.0` (suggested), `npm publish --access public` or `restricted` by visibility, then run `gate` again.
+   - **Any other failure:** report it as not checked. `E401`, `E403`, `ENEEDAUTH` and `EOTP` are reported as refused access, with `npm login` as the remedy; anything else by its error code or exit status.
+6. When at least one package exists, print once that `npm trust` needs 2FA and `npm` 11.15 or later, and that a new trusted publisher expires unless a publish succeeds within 2 days ([docs](https://docs.npmjs.com/trusted-publishers)).
 
-Exit 0 when every package exists, 1 when one is missing or could not be checked. `gate` cannot see whether trusted publishing is configured (`npm trust list` asks for 2FA), so the maintainer confirms that step. On Windows `npm` is a `.cmd` file, so it runs through the shell; step 2 keeps the arguments safe.
+Exit 0 when every package exists, 1 when one is missing or could not be checked. `gate` cannot see whether trusted publishing is configured (`npm trust list` asks for 2FA), so the maintainer confirms that step. The output of `npm` is never echoed, so that no token or registry URL reaches the log. On Windows `npm` is a `.cmd` file, so it runs through the shell; step 2 keeps the arguments safe.
 
 ## 11. Library modules
 
@@ -494,18 +498,46 @@ Every function that reaches GitHub takes the `gh` function as a parameter, so te
 
 Copied to projects as `scripts/packages.mjs`; also imported by `release.mjs` and `gate.mjs`. No dependencies, and nothing runs on import.
 
-- `readPackages(root) -> { packages: [{ file, pkg }], problems: [{ file, field }] }`: the root `package.json` first, then the workspaces (section 12).
+- `readPackages(root) -> { packages: [{ file, pkg }], problems: [{ file, field }] }`: the root `package.json` first, then the workspaces (section 12). It reads nothing outside the project. A workspace pattern with `..`, a leading `/`, a drive letter or a backslash is unsupported; a directory or `package.json` that resolves, through links, outside the project is a problem and is not read.
+- `isInside(root, path) -> boolean`: whether the existing `path`, with every link resolved, is in the real `root`.
 - `isPublishable(pkg) -> boolean`: `private` is not `true`.
 - `cargoVersions(metadataText, root) -> [{ file, version }]`: the workspace members in `cargo metadata --no-deps --format-version 1` output, `file` being the member's `Cargo.toml` relative to `root`.
 - `versionProblems(packages, cargo) -> [{ file, field }]`: the lockstep rule of section 12.
+- `npmAlias(range) -> RegExpExecArray | null`: the match of an `npm:` range, with the aliased name, if any, and the range.
+- `namesRepository(url, repo, { ignoreCase = false } = {}) -> boolean`: whether `url` is a URL of the GitHub repository `repo` (`owner/name`) and of nothing else. Accepted are `github.com` with or without a scheme (`http`, `https`, `ssh`, `git`, also `git+`) or a user, `github.com:`, `.git`, a trailing `/` and a `#` fragment.
+- `publishProblems(packages, visibility) -> [{ file, field }]`: a `publishConfig` that is not an object or has a key other than `access`, an `access` that does not match `visibility`, and a runtime dependency of a publishable package on a private workspace package.
 
 ### `scripts/release.mjs`, `scripts/lib/release.mjs` (verify, stamp, pack) and `scripts/lib/release-publish.mjs` (publish, github-release, cleanup)
 
-`scripts/release.mjs <verify|stamp|pack|publish|github-release|cleanup> [options]` is one subcommand per step of section 15.6; all but `publish`, which reads only the packed tarballs, take `--project <dir>`. `verify` writes `version`, `channel`, `dist-tag`, `access`, `latest`, `dry-run` and `pack` to `$GITHUB_OUTPUT`. The library functions take `gh`, `npm`, `yarn` and `git` runners as parameters, so tests pass fakes. `parseTag(name) -> { version, base, dev } | null` accepts exactly `vX.Y.Z` and `vX.Y.Z-dev.N`. With `--dry-run`, no subcommand changes anything outside its own runner directory.
+`scripts/release.mjs` has one subcommand per step of section 15.6:
+
+```text
+verify         --project <dir> --repo <owner/name> --private <true|false> --tag <tag> --sha <commit>
+               [--cargo-metadata <file>] [--dry-run]
+stamp          --project <dir> --version <X.Y.Z[-dev.N]>
+pack           --project <dir> --out <dir>
+publish        --packages <dir> --version <X.Y.Z[-dev.N]> --repo <owner/name> --access <public|restricted>
+               [--dry-run]
+github-release --project <dir> --repo <owner/name> --tag <tag> --notes <file> [--dry-run]
+cleanup        --project <dir> --repo <owner/name> --tag <tag> [--dry-run]
+```
+
+- `--cargo-metadata` is required when the project has a root `Cargo.toml`.
+- `verify` prints `version`, `channel`, `access`, `dry-run` and `pack` as `name=value` lines and appends them to `$GITHUB_OUTPUT`, only when all checks pass.
+- `publish` reads the manifests through `node scripts/lib/npm-manifests.mjs <npm folder> <tarball>...`, which uses the `pacote` in that npm's own `node_modules` and prints the manifests as a JSON array.
+- With `--dry-run`, `publish` runs `npm publish --dry-run`, and `github-release` and `cleanup` only read from GitHub.
+- The library functions take `gh`, `npm`, `yarn` and `git` runners as parameters, so tests pass fakes. `parseTag(name) -> { version, base, dev } | null` accepts exactly `vX.Y.Z` and `vX.Y.Z-dev.N`, with no leading zeros.
 
 ### Command modules
 
-`scripts/lib/init.mjs`, `sync.mjs`, `status.mjs`, `settings.mjs` and `fleet.mjs` each export `options` (a `node:util` `parseArgs` option map for their own options) and `async run(positionals, values) -> number` (the exit code). `status.mjs` also exports `evaluate({ project, source, latest })` returning the `--json` object. They also hold the helpers the commands share. `scripts/baseline.mjs` parses arguments, dispatches, and turns a `BaselineError` into its message and exit code.
+`scripts/lib/init.mjs`, `sync.mjs`, `status.mjs`, `settings.mjs` and `fleet.mjs` each export `options` (a `node:util` `parseArgs` option map for their own options) and `async run(positionals, values) -> number` (the exit code). They also hold the helpers the commands share. `status.mjs` also exports:
+
+- `evaluate({ project, source, latest })`: the `--json` object, plus `renamed: { repo, origin }` for a renamed project, which `status --json` omits.
+- `originSlug(project) -> string | null`: the `owner/name` of a GitHub `origin` (forms of section 10.2; a trailing `/` and an `ssh://` port are accepted).
+- `findRename(project, repo) -> { repo, origin } | null`: set when `originSlug` differs from `repo`, ignoring case.
+- `renamedLine({ repo, origin }) -> string`: the `renamed:` line of section 10.4.
+
+ `scripts/baseline.mjs` parses arguments, dispatches, and turns a `BaselineError` into its message and exit code.
 
 ## 12. Check scripts
 
@@ -513,7 +545,7 @@ Copied to projects as `scripts/packages.mjs`; also imported by `release.mjs` and
 
 Run as `sh scripts/check.sh` from any directory; it changes to the repository root. CI, the release workflow and the `pre-push` hook run the same script.
 
-1. `README.md`, `AGENTS.md`, `CHANGELOG.md` and `LICENSE` exist. Neither `README.md` nor `AGENTS.md` has a seeded placeholder line, `^TODO: (description|installation steps|usage|one-line description)\.` (CR removed): `FAIL: unfilled placeholder: <path>: <line>`. A test asserts that every `TODO:` line of those seeds matches. Other `TODO` text is allowed.
+1. `README.md`, `AGENTS.md`, `CHANGELOG.md` and `LICENSE` exist. Neither `README.md` nor `AGENTS.md` has a seeded placeholder line, `^TODO: (description|installation steps|usage|one-line description)\.` (CR removed): `FAIL: unfilled placeholder: <path>: <line>`, where `<line>` is the text of the line. A test asserts that every `TODO:` line of those seeds matches. Other `TODO` text is allowed.
 2. Lock verification:
    - Neither `.baseline.json` nor `baseline.lock` present: skip (this repository).
    - Exactly one present: `FAIL: .baseline.json and baseline.lock must both exist`.
@@ -523,23 +555,24 @@ Run as `sh scripts/check.sh` from any directory; it changes to the repository ro
    - `AGENTS.md` over 150 lines or 8192 bytes: `FAIL: AGENTS.md exceeds 150 lines or 8192 bytes`.
    - An `@` at the start of a line or after whitespace, outside backtick spans and fenced blocks: `FAIL: AGENTS.md must not use @ imports`.
    - `.junie/AGENTS.md` exists: `FAIL: .junie/AGENTS.md shadows AGENTS.md`.
-4. Every tracked or untracked, not ignored file: CRLF in a text file fails; shell scripts (`*.sh`, or a `sh` shebang) must pass `sh -n`. Zero files checked fails. The message for `yarn.lock` adds `(Yarn on Windows writes a new lockfile with CRLF; convert it to LF once)`.
-5. If steps 1 to 4 failed, exit 1. Otherwise run, when present and in this order, `sh scripts/check.node.sh`, `sh scripts/check.rust.sh`, `sh scripts/check.project.sh`. The first failure ends the run with a non-zero status. With `BASELINE_CHECK_ONLY=node`, only `check.node.sh` runs; any other non-empty value is a failure. Only `checks.yml` sets it (section 15.1).
+4. Every tracked or untracked, not ignored file: CRLF in a text file fails; shell scripts (`*.sh`, or a `sh` shebang) must pass `sh -n`. Zero files checked fails. The message for a `yarn.lock`, at the root or nested, adds `(Yarn on Windows writes a new lockfile with CRLF; convert it to LF once)`.
+5. If steps 1 to 4 failed, exit 1. Otherwise run, when present and in this order, `sh scripts/check.node.sh`, `sh scripts/check.rust.sh`, `sh scripts/check.project.sh`. The first failure ends the run with a non-zero status. With `BASELINE_CHECK_ONLY=node`, only `check.node.sh` runs; any other non-empty value is `FAIL: unsupported BASELINE_CHECK_ONLY: <value>`, reported with the failures of steps 1 to 4. Only `checks.yml` sets it (section 15.1).
 
 All failures of steps 1 to 4 are reported before exiting. Type scripts change to the repository root themselves.
 
 ### `scripts/check.node.sh`
 
-In order, stopping at the first failure: `node scripts/check-manifest.mjs`, `yarn install --immutable`, then `yarn run` of `format:check`, `lint`, `build` and `test`. When the project has a root `Cargo.toml`, the output of `cargo metadata --no-deps --format-version 1` is piped to `node scripts/check-manifest.mjs --cargo-metadata`; a failing `cargo` fails the check.
+In order, stopping at the first failure: `node scripts/check-manifest.mjs`, `yarn install --immutable`, then `yarn run` of `format:check`, `lint`, `build` and `test`. When the project has a root `Cargo.toml`, the output of `cargo metadata --no-deps --format-version 1` is piped to `node scripts/check-manifest.mjs --cargo-metadata`; a failing `cargo` fails the check. With `BASELINE_CHECK_ONLY=node`, `cargo` is not called and the manifest check runs without Cargo versions.
 
 ### `scripts/check-manifest.mjs`
 
 Reads `.baseline.json` and `package.json`. Prints one `FAIL: <package.json path>: <field>` line per problem and exits 1 if any.
 
 - Root: `license` is `MIT` (public) or `UNLICENSED` (private); `funding` is `https://github.com/sponsors/PhillipAWells`; `packageManager` is `yarn@` version 2 or later; `scripts` has `format:check`, `lint`, `build`, `test`.
-- Every publishable package (root or workspace without `"private": true`): `name` starts with `@pawells/`; `license` and `funding` as above; `repository` (string or `url`) contains `github.com/<repo>`, ignoring case.
-- Workspaces come from `workspaces` (array, or object with `packages`). Path segments may be literal or `*`. Other patterns (`**`, `!`, braces) fail with a message. Directories without `package.json` are skipped.
-- One version per repository. These must all be equal: the `version` of every publishable package (which must have one), of the root `package.json` if it has one, and, with `--cargo-metadata` (read from standard input), of every Cargo workspace member. Each that differs from the first is reported as `FAIL: <path>: version <found>, expected <first>`. Private workspace packages are ignored. A repository with only Rust has this checked by the release (section 15.6), not by `check.sh`.
+- Every publishable package (root or workspace without `"private": true`): `name` starts with `@pawells/`; `license` and `funding` as above; `repository` (string or `url`) names `github.com/<repo>`, the whole `owner/name` slug and nothing else, ignoring case (`namesRepository`, section 11).
+- A publishable package also fails for any `publishConfig` key other than an `access` that matches the visibility (`publishConfig.<key> is not allowed`, `publishConfig.access must be <access>`), and for a `dependencies`, `peerDependencies` or `optionalDependencies` entry on a private workspace package, `npm:` aliases included (`publishProblems`, section 11).
+- Workspaces come from `workspaces` (array, or object with `packages`). Path segments may be literal or `*`. Other patterns (`**`, `!`, braces) and patterns that could leave the project (section 11) fail with a message. Directories without `package.json` are skipped.
+- One version per repository. These must all be equal: the `version` of every publishable package (which must have one), of the root `package.json` if it has one, and, with `--cargo-metadata` (read from standard input), of every Cargo workspace member. Each that differs from the first is reported as `FAIL: <path>: version <found>, expected <first>`. Private workspace packages are ignored. A repository with only Rust has this checked by the release (section 15.6), not by `check.sh`. `cargo metadata` input that is not JSON is `FAIL: cargo metadata: invalid JSON`; JSON of the wrong shape is `FAIL: cargo metadata: not the output of cargo metadata`.
 - Package discovery and the version rule are in `scripts/packages.mjs`.
 
 ### `scripts/check.rust.sh`
@@ -608,6 +641,7 @@ This repository uses its own files: root copies of verbatim files are identical 
 - Tools run by shell scripts (`yarn`, `cargo`) are replaced by stubs on `PATH`. `gh`, and `npm` and `yarn` where Node calls them, are injected as functions (section 11), because Node on Windows cannot start a script stub. `cargo metadata` output is passed to Node as text.
 - No test publishes, creates a release or needs a registry. The workflow wiring is tested by the dry run of section 15.7; what neither can show is listed in section 18.
 - `test/fixtures/` contains no `.js`, `.mjs` or `.cjs` file, because `node --test` would run it.
+- `test/fixtures/release-app/` is the project of the release dry run (section 15.7): a public mixed project with `.baseline.json`, a private root package, the workspace package `@pawells/baseline-release-fixture`, one crate and a stub `scripts/check.sh`, all versions `99.0.0`. It has the only `.baseline.json` in this repository.
 
 ## 15. CI, drift, repository setup and release
 
@@ -625,13 +659,15 @@ This repository uses its own files: root copies of verbatim files are identical 
 
 - `permissions: contents: read`. `runs-on: ubuntu-latest`. `fail-fast: false`.
 - Matrix: `node: ${{ fromJSON(inputs.node && inputs.node-versions || '[""]') }}`, so without `node` there is one job and no Node setup.
-- With both `node` and `rust`, Rust runs once: the entry for the first Node version is the full run. The others set `BASELINE_CHECK_ONLY: node` and skip the Rust setup and cache, so `check.rust.sh` and `check.project.sh` do not run in them. Tests that must run on every Node version belong in the package `test` scripts. A project with one type runs everything in every entry.
+- With both `node` and `rust`, Rust runs once: the entry for the first Node version is the full run. The others set `BASELINE_CHECK_ONLY: node` and skip the Rust setup and cache, so `check.rust.sh` and `check.project.sh` do not run in them. `check.node.sh` does not call `cargo` in those entries, so Cargo versions are compared only in the full run. Tests that must run on every Node version belong in the package `test` scripts. A project with one type runs everything in every entry.
 - Steps: checkout with `persist-credentials: false`; `setup-node` with `package-manager-cache: false`; `npm install -g corepack@0.37.0` and `corepack enable`; `rustup toolchain install stable --profile minimal --component rustfmt,clippy` and `rustup default stable`; when the working directory has `rust-toolchain.toml`, `rustup toolchain install` there, which adds its targets and components ([changelog](https://github.com/rust-lang/rustup/blob/master/CHANGELOG.md), 1.28.0); [`Swatinem/rust-cache@v2`](https://github.com/Swatinem/rust-cache) with `workspaces: <working-directory>` when `rust` and `cache`; `sh scripts/check.sh` in the working directory.
 - A cache saved by a pull request is visible only to that pull request, so it cannot reach `dev` or a release ([docs](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching)). Yarn is not cached: the gain is small and `setup-node` caching needs Corepack before Node setup.
 - Node 25 and later do not ship Corepack ([release notes](https://nodejs.org/blog/release/v25.0.0)). Corepack 0.37.0 requires Node `^22.22.2 || ^24.15.0 || >=26.0.0` ([registry](https://registry.npmjs.org/corepack/latest)).
 - Node 22 reaches end of life on 2027-04-30 ([schedule](https://raw.githubusercontent.com/nodejs/Release/main/schedule.json)).
 
 **Action versions.** In every workflow of this repository, third-party actions are used by major version tag (`uses: owner/action@vN`), not by commit SHA, so that updates apply as soon as they are released. Local `./` references need no version. A test enforces this.
+
+**Write access.** No job with a write permission or `id-token` uses a third-party action other than `actions/*`. A job with no `permissions` of its own or of its workflow counts as able to write. A test enforces this.
 
 ### 15.2 Caller and Dependabot templates
 
@@ -714,7 +750,7 @@ Adopted projects receive these files on their next `sync`. An existing, differen
 
 - Inputs: `ref` (string, default `dev`), `dry-run` (boolean, default `false`).
 - No `permissions` block: it uses what the caller grants, so a dry run needs only `contents: read`.
-- Steps: check out the project at `ref` into `project/`; check out baseline into `baseline/` from `job.workflow_repository` at `job.workflow_sha` with `fetch-depth: 0` ([contexts](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts)); set up Node 22; run `node baseline/scripts/maintenance.mjs --project project --repo "$GITHUB_REPOSITORY"` with `GH_TOKEN: ${{ github.token }}`, adding `--dry-run` when set.
+- Steps: check out the project at `ref` into `project/`; fail when `job.workflow_repository` or `job.workflow_sha` is empty, because an empty value would check out a default branch; check out baseline into `baseline/` from them with `fetch-depth: 0` ([contexts](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts)); set up Node 22; run `node baseline/scripts/maintenance.mjs --project project --repo "$GITHUB_REPOSITORY"` with `GH_TOKEN: ${{ github.token }}`, adding `--dry-run` when set.
 
 **`scripts/maintenance.mjs`**, `--project <dir> --repo <owner/name> [--dry-run]`:
 
@@ -822,34 +858,59 @@ npm trusted publishing checks the file name of the **calling** workflow, so ever
 | `tag` | string | `''` | Tag to assume in a dry run; ignored otherwise |
 | `dry-run` | boolean | `false` | Force a dry run |
 
-**Dry run.** A run is real only for a `push` event on a tag with `dry-run` false. Every other run is a dry run: it publishes, creates and deletes nothing, but runs every job of its channel, with `npm publish --dry-run` and the notes and deletions printed instead. It takes the tag from `tag`. Branch ancestry and a missing npm package are warnings there; everything else fails as in a real run. A project starts one with `gh workflow run release.yml --ref dev -f tag=vX.Y.Z-dev.N` before it creates the tag, because `v*` tags cannot be moved or deleted (section 15.5).
+**Dry run.** A run is real only when the event is `push`, the ref is a tag and the `dry-run` value is exactly `false`. Everything else is a dry run: it publishes, creates and deletes nothing, but runs every job of its channel, with `npm publish --dry-run` and the notes and deletions printed instead. It takes the tag from `tag`. Branch ancestry and a missing npm package are warnings there; everything else fails as in a real run. A project starts one with `gh workflow run release.yml --ref dev -f tag=vX.Y.Z-dev.N` before it creates the tag, because `v*` tags cannot be moved or deleted (section 15.5). A manual run is possible only once `release.yml` is on the default branch ([docs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)), so a new adopter merges it into `main` first.
 
-The channel comes from the tag: `vX.Y.Z` is a release, `vX.Y.Z-dev.N` a dev release, anything else fails.
+The channel comes from the tag: `vX.Y.Z` is a release, `vX.Y.Z-dev.N` a dev release, anything else fails, including numbers with leading zeros.
 
-| Job | Permissions | Runs when | Does |
-| --- | --- | --- | --- |
-| verify | `contents: read` | always | The checks below; outputs version, channel, npm dist-tag, dry run and whether there is anything to pack |
-| test | `contents: read` | after verify | `./.github/workflows/checks.yml` with `cache: false` |
-| pack | `contents: read` | `node` and publishable packages | Node 24; `yarn install --immutable`; dev release: write `X.Y.Z-dev.N` into every publishable `package.json`; `yarn run build`; `yarn pack` each package; upload the tarballs and their list as an artifact |
-| publish | `contents: read`, `id-token: write` | after test and pack | Node 24; `npm publish <tarball>` for each, without installing or building anything |
-| github-release | `contents: write` | nothing failed | git-cliff notes, then `gh release create` unless the release exists |
-| cleanup | `contents: write` | release channel, after github-release | Removes dev builds (below) |
+| Job | Needs | Permissions | Runs when | Does |
+| --- | --- | --- | --- | --- |
+| verify | none | `contents: read` | always | The checks below; outputs version, channel, access, dry run and whether there is anything to pack |
+| test | verify | `contents: read` | verify succeeded | `./.github/workflows/checks.yml` with `cache: false` |
+| pack | verify | `contents: read` | `node` and publishable packages | Node 24; `yarn install --immutable`; dev release: stamp (below); `yarn run build`; `yarn pack` each package; upload the tarballs and their list as the `release-packages` artifact |
+| publish | verify, test, pack | `contents: read`, `id-token: write` | pack succeeded and nothing failed or was cancelled | Node `^24.5.0`, the first to bundle `npm` 11.5.1; download the packages by artifact ID; `npm publish <tarball>` for each, without installing or building anything |
+| notes | verify | `contents: read` | verify succeeded | git-cliff writes the release notes; upload them as the `release-notes` artifact |
+| github-release | verify, test, pack, publish, notes | `contents: write` | nothing failed or was cancelled | Download the notes by artifact ID; `gh release create` with them, unless the release exists |
+| cleanup | verify, github-release | `contents: write` | release channel, github-release succeeded | Removes dev builds (below) |
 
-Jobs that follow `pack` and `publish` use `!failure() && !cancelled()`, so that a skipped job (a Rust-only project) does not skip them and a failed one does.
+`pack` and `notes` run alongside `test`; `publish` waits for `test` and `pack`. Jobs that follow `pack` and `publish` use `!failure() && !cancelled()`, so that a skipped job (a Rust-only project) does not skip them and a failed one does.
+
+**Guards.** Every job that checks out the release tool, and the maintenance job (section 15.3), fails first when `job.workflow_repository` or `job.workflow_sha` is empty, because an empty value would check out a default branch instead of the pinned commit. Each job that downloads an artifact fails when it has no artifact ID, because an empty one would download every artifact of the run. Artifact names carry the run ID and attempt; artifacts are kept 7 days.
+
+**Release tags.** Only release tags (`vX.Y.Z`) whose commit is contained in `main` count; a tag anywhere else decides nothing. `verify`, `github-release` and `cleanup` read them with `git tag --merged origin/main`, and `publish`, which has no checkout of the project, asks GitHub. There, a tag that shares no history with the branch (the compare API answers 404) counts as not contained in it, and any other API error fails the job. A 404 counts so only when the branch exists (`git/ref/heads/<branch>`); otherwise the job fails. When the tags cannot be read, the job fails; a `verify` dry run only warns.
+
+**npm.** `verify`, `publish` and `cleanup` run `npm` in an empty project of its own, with `https://registry.npmjs.org/` as the registry (also for `@pawells`) on the command line, so that no configuration of the project applies.
+
+git-cliff runs in its own job because its action downloads a binary without verifying it, and no job that can write may use it (section 15.1).
 
 **verify** checks, and reports every failure:
 
 - The tagged commit is an ancestor of `origin/main` (release) or `origin/dev` (dev release).
 - The repository's visibility on GitHub equals `visibility` in `.baseline.json`.
 - Release: every version of section 12 (publishable packages, root `package.json`, Cargo workspace members) equals `X.Y.Z`.
-- Dev release: those versions are equal to each other (by `check.sh`; the tag is stamped over the npm ones), and no release tag is `X.Y.Z` or higher.
-- Each publishable package: `publishConfig` has no `tag`, and its `access`, if set, matches the visibility. Public: `repository.url` contains `github.com/<owner>/<repo>` with the exact case of GitHub, which provenance requires.
+- Dev release: those versions are equal to each other (the tag is stamped over the npm ones), and no release tag is `X.Y.Z` or higher.
+- Each publishable package has a name matching `^@pawells/[a-z0-9._-]+$` that no other one has.
+- No publishable package names a private workspace package in `dependencies`, `peerDependencies` (optional ones too) or `optionalDependencies`, also through an `npm:` alias.
+- Each publishable package: `publishConfig` holds nothing but `access`, matching the visibility, because `npm` applies every other key as its own setting (registry, proxy, TLS). Public: `repository.url` names `github.com/<owner>/<repo>` and nothing else, with the exact case of GitHub, which provenance requires.
 - Public packages exist on npm (`npm view`), else the publish gate reminder (section 10.7). A private package cannot be seen without a token; a notice says so.
+
+`verify` fails when there are npm packages and the `node` input is off.
+
+**stamp** (dev releases)
+
+- Writes `X.Y.Z-dev.N` into every publishable `package.json`.
+- In every `package.json`, private ones included, rewrites the `dependencies`, `devDependencies`, `peerDependencies` and `optionalDependencies` ranges that name a publishable package, also through an `npm:` alias. A single version with `^` or `~` keeps the operator; any other version range becomes the exact version.
+- Leaves `workspace:*`, `workspace:^` and `workspace:~`, which `yarn pack` fills in, and ranges that are not version ranges (paths, tags, URLs, other protocols). Cargo manifests are not changed.
+- Writes no `package.json` outside the real project root, and `pack` runs `yarn` only in directories inside it.
 
 **publish**
 
-- `--access public` or `restricted` by visibility. `--tag dev` for a dev release; `latest` when no release tag is higher than `X.Y.Z`, else `previous`. The decision uses Git tags, so it also works for private packages.
-- A version that is already published is skipped, so a re-run completes a partial publish: public packages are looked up first, and for all packages `npm`'s "previously published versions" refusal counts as done. Any other failure fails the job and prints the gate reminder.
+- Before anything is published, every entry of the packed list is checked: a plain tarball name of a regular file, a valid name, no duplicate, the verified version (the same for every package), a tarball as below, and a `package.json` in it with the same name and version and no `publishConfig` but a matching `access`.
+- Every manifest is also read with the `pacote` of the npm that publishes, as `npm publish` reads it. Name, version, `publishConfig` and dependency order come from that reading, and the strict reader of the checks above must agree on the first three. There is no fallback: when npm's `pacote` cannot be found or run, the job fails. Each file must be unchanged (SHA-512) just before it is published.
+- A tarball may contain only regular files and directories below `package/`, in ustar format with correct checksums. Number fields are terminated octal; all but the size and checksum may instead be empty. No entry has a link name. A pax header has a name, is at most 64 KiB and may set only the path, times and ownership. Entry names have no `.`, `..` or empty segment, segment starting with a drive letter, backslash or control character; no two name the same file or directory, ignoring case and Unicode normalization; and no data follows the end of the archive. The manifest is `package/package.json`, spelled exactly so.
+- Packages are published in dependency order (a dependency cycle is noted and published anyway) with `--ignore-scripts`, and the first failure stops the run.
+- `npm publish` also gets `--strict-ssl=true`, `--proxy=false`, `--https-proxy=null` and `--noproxy=registry.npmjs.org`, so a runner that needs a proxy to reach npm cannot publish.
+- `--access public` or `restricted` by visibility. The dist-tag is chosen when `publish` runs, from the repository's tags at that time, because the job may run long after `verify`: for a dev release `dev`, or `previous-dev` when a newer dev tag is contained in `dev`, so that running an older dev release again does not move `dev` back, and it fails when a release at or above `X.Y.Z` exists; for a release, `latest` when no release is higher than `X.Y.Z`, else `previous`. The decision uses Git tags, so it also works for private packages.
+- A version that is already published is skipped, so a re-run completes a partial publish. A public package counts as published when `npm view` shows that version; `publish` warns when it shows neither a trusted publisher nor provenance, as for a version published by hand. `npm`'s "previously published versions" refusal counts only when it names exactly this version, and for a public package only when `npm view` then shows it. A refused version that is not shown fails the job: either the registry has not caught up (run the job again), or the version was unpublished and a higher one is needed. Any other failure fails the job and prints the gate reminder.
 - `setup-node` is used without `registry-url`: the `.npmrc` it writes would replace OIDC with an empty token.
 - The job fails early when `npm` is older than 11.5.1. It does not install another `npm`.
 - Yarn installs, builds and packs; `npm` publishes. Yarn has an OIDC exchange ([source](https://github.com/yarnpkg/berry/blob/master/packages/plugin-npm/sources/npmHttpUtils.ts)) but cannot publish a prebuilt tarball, and the split keeps `id-token` away from dependency code.
@@ -863,21 +924,23 @@ Jobs that follow `pack` and `publish` use `!failure() && !cancelled()`, so that 
 | Hotfix release | as a release | Since the previous release tag. The fast-forward of `dev` afterwards keeps later notes and `CHANGELOG.md` correct |
 | `CHANGELOG.md`, before tagging | `git cliff --tag vX.Y.Z -o CHANGELOG.md` | Full history |
 
-Notes contain commit subjects only: no authors, bodies or footers. GitHub releases: dev ones are `--prerelease --latest=false`; a release lower than another release tag is `--latest=false`.
+In a release dry run where `HEAD` does not carry the tag, the notes come from `--unreleased` with `GIT_CLIFF_TAG` set to the tag. The notes use `cliff.toml` in the working directory, else the one at the repository root; with neither, the job fails.
 
-**cleanup** deletes the GitHub releases of dev tags whose `X.Y.Z` is at or below the released version and keeps all Git tags and later dev releases. It writes to the job summary the `npm deprecate <name>@<version> "superseded by X.Y.Z"` command for each publishable package and each dev tag above the previous release and at or below this one (OIDC does not cover `deprecate`), and the reminder to fast-forward `dev`. The maintainer runs both; no write token is stored.
+Notes contain commit subjects only: no authors, bodies or footers. GitHub releases are created with `--verify-tag`, and an existing one is left alone. `github-release` reads the release tags again, and fails for a dev release at or below a release. Dev ones are `--prerelease --latest=false`; the highest release is `--latest`, and a release lower than another release tag is `--latest=false`.
 
-**Implementation.** The steps are subcommands of `scripts/release.mjs` (section 11). Each job that needs it checks out baseline at `job.workflow_sha` into `.baseline-release/`; the publish job checks out nothing else. No release job restores a cache. Actions are used by major version tag (`actions/upload-artifact`, `actions/download-artifact`, `orhun/git-cliff-action`); tarball artifacts are kept for one day.
+**cleanup** deletes the GitHub releases of dev tags whose `X.Y.Z` is at or below the released version, only those still marked pre-release, and keeps all Git tags and later dev releases. It reads at most 1000 releases. If the packages, tags or releases cannot be read, the summary says that nothing was cleaned up, with the reminder to fast-forward `dev`, and the job fails without deleting anything. A failed deletion does not stop the others, and the job fails after the summary is written. It writes to the job summary the `npm deprecate <name>@<version> "superseded by X.Y.Z"` command for each publishable package and each dev tag above the previous release and at or below this one (OIDC does not cover `deprecate`; a public package's versions that are not on npm are left out, unless the lookup fails), and the reminder to fast-forward `dev`. The maintainer, not an agent, runs both; no write token is stored.
+
+**Implementation.** The steps are subcommands of `scripts/release.mjs` (section 11); every one masks credentials in its output. Each job that needs it checks out baseline at `job.workflow_sha` into `.baseline-release/`; the publish job checks out nothing else. No release job restores a cache. Actions are used by major version tag (`actions/upload-artifact`, `actions/download-artifact`, `orhun/git-cliff-action`); artifacts (tarballs and notes) are kept 7 days and downloaded by ID. A failed release is recovered as in section 19.
 
 **Private repositories** use the same workflow: `--access restricted`, no provenance, no registry lookup, and their own Actions minutes. Installing private packages or private Git dependencies during the build needs a token and is deferred (section 17).
 
 **Procedure** (in `docs/CONVENTIONS.md`):
 
 1. On a work branch off `dev`: set the version everywhere (`Cargo.toml` and `cargo update --workspace`, each `package.json`), run `git cliff --tag vX.Y.Z -o CHANGELOG.md` and commit `chore(release): vX.Y.Z`. Merge into `dev`.
-2. Before the first publish of a package: run `gate` and configure trusted publishing (section 10.7).
+2. Before the first publish of a package: run `gate`, and the maintainer, not an agent, configures trusted publishing with the `npm trust` commands (section 10.7).
 3. Optionally, a dev release: dry run, then tag `dev` with `vX.Y.Z-dev.N` when the user asks.
 4. Merge `dev` into `main` once CI passes. Dry run, then tag `main` with `vX.Y.Z` when the user asks.
-5. After publishing: fast-forward `dev` to `main` and push it; run the deprecate commands.
+5. After publishing: fast-forward `dev` to `main` and push it; the maintainer, not an agent, runs the deprecate commands.
 
 ### 15.7 This repository's own CI
 
@@ -885,11 +948,15 @@ Notes contain commit subjects only: no authors, bodies or footers. GitHub releas
   - `check`: `scripts/check.sh` on `ubuntu-latest` with Node 22, 24 and 26.
   - `check-windows`: the same on `windows-latest` with Node 24, `shell: bash`. The tool runs on the maintainer's Windows machine, and some tests only run there. Standard runners are free for public repositories ([billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)).
   - `fixtures-node`, `fixtures-rust`: call `./.github/workflows/checks.yml` on `test/fixtures/node-app` and `rust-app`. A fixture is a minimal project with its own stub `scripts/check.sh` and no dependencies or shared files; the shared scripts are covered by the tests. `rust-app` has a `rust-toolchain.toml` with the `wasm32-unknown-unknown` target, and its check builds for it.
-  - `release-dry-run` (not on pull requests, so that no pull request run gets write permissions): calls `./.github/workflows/project-release.yml` with `tag: v99.0.0-dev.1` on `test/fixtures/release-app`, a mixed project with one publishable package (`@pawells/baseline-release-fixture`, never published) and one crate, both at `99.0.0`.
+  - `release-dry-run` (skipped on pull requests, so that no pull request run gets write permissions): grants `contents: write` and `id-token: write` and calls `./.github/workflows/project-release.yml` with `tag: v99.0.0-dev.1` and `dry-run: true` on `test/fixtures/release-app` (section 14). It cannot publish: the `dry-run` input is set, `ci.yml` has no tag trigger, and the fixture's package name is not on npm, so it has no trusted publisher. That name must stay unpublished.
   - `maintenance-dry-run`: calls `./.github/workflows/baseline-maintenance.yml` with `dry-run: true`.
 - `maintenance.yml` (weekly, manual): `node scripts/node-schedule.mjs` fails when the `node-versions` default of `checks.yml` or the matrix of `ci.yml` differs from the lines that have entered LTS (`lts` date reached) and not reached their end date in the [release schedule](https://raw.githubusercontent.com/nodejs/Release/main/schedule.json). `--schedule <file>` reads a local copy. It exports `supportedLts(schedule, date) -> number[]` and `declaredVersions(yamlText) -> number[]`.
 - `dependabot.yml`: `github-actions` only, with scoped commit prefix and grouping as in section 15.2.
-- `release.yml`: this repository's own release (checks and a GitHub release); unchanged except for action versions. It does not use `project-release.yml`: it has no packages and no lock.
+- `release.yml`: this repository's own release, on `vX.Y.Z` tags, in two jobs:
+  - `notes` (`contents: read`): confirms that the tagged commit is on `main`, runs `scripts/check.sh` and generates the notes, uploaded as the `release-notes` artifact and kept 7 days.
+  - `release` (`contents: write`): downloads that artifact by ID and creates the GitHub release with `gh`, without a checkout.
+
+  It does not use `project-release.yml`, having no packages and no lock.
 
 ## 16. Repository rules
 
@@ -940,9 +1007,12 @@ Publishing crates to the maintainer's own static registry (GitHub Pages for publ
 - That `GITHUB_TOKEN` cannot push workflow files (community reports only).
 - That the Dependabot `ignore` wildcard matches the reusable workflow names in practice.
 - Dependabot updating Cargo Git tags in practice.
-- `job.workflow_sha` and `job.workflow_repository` in a run of the maintenance workflow, installing the pinned Corepack over a bundled one on hosted runners, and the Windows runner passing the tests. The first CI run shows these.
 - That `gh api` reports failures as `HTTP nnn` in its error text, that reading a repository returns `pull_request_creation_policy`, and that the sponsorship toggle can be set on private repositories.
-Shown only by the first real dev release of an adopter (a dry run does not reach them):
+- That `npm view` answers `E404` for a private package the login has no access to, and that the `npm trust` commands `gate` prints work as written (they follow the npm documentation).
+- How `npm view` shows a trusted publisher (`_npmUser.trustedPublisher`, the OIDC e-mail of `_npmUser`, or `dist.attestations`), which decides the warning of `publish`.
+- That `actions/download-artifact` with one artifact ID puts the files straight into the given path.
+
+Shown only by the first real dev release of an adopter (no dry run reaches them):
 
 - npm accepting the OIDC token when `release.yml` calls a reusable workflow of another repository (npm documents the caller rule, not this case), with `--tag dev` and only the publish permission (dist-tag permission is separate and off by default).
 - Provenance for `npm publish <tarball>` from a separate job of such a workflow.
@@ -952,12 +1022,19 @@ Shown only by later runs:
 - `--current` notes, the `latest` dist-tag and cleanup: the first release.
 - A private adopter: restricted publishing without provenance, and the exact text of `npm`'s refusal to publish a version again.
 
-Shown by this repository's CI or an adopter's dry run:
+Shown only by the release dry run of this repository's CI:
+
+- The jobs of `project-release.yml` running on GitHub: `job.workflow_sha` and `job.workflow_repository`, the job conditions, the artifacts passed between jobs and `npm publish --dry-run` on a packed tarball.
+- git-cliff output for a dev tag, and `gh release view` saying `release not found` for a missing release, which `github-release` relies on.
+
+Shown by an adopter's dry run, not by this repository's:
 
 - `./.github/workflows/checks.yml` inside `project-release.yml` resolving to this repository when the caller is another repository (GitHub documents `./` for the workflow that uses it, not this nesting).
+
+Shown by this repository's CI or an adopter's runs:
+
 - `rustup toolchain install` adding the targets of `rust-toolchain.toml` to an already installed stable toolchain.
-- git-cliff output for dev tags and with no release tag, and its postprocessor wrapping `@` names.
-- The npm bundled with Node 24 on hosted runners being 11.5.1 or later.
+- git-cliff output with no release tag, and its postprocessor wrapping `@` names.
 
 Other:
 
@@ -972,7 +1049,8 @@ Other:
 | File and lock edited together | `status` reports stale (weekly maintenance, `fleet`) |
 | Lock or config deleted | `check.sh` fails; if both are deleted, `fleet` reports not adopted |
 | Partial monorepo publish | Re-run the release; published versions are skipped |
-| Release run fails for a passing reason | Re-run the failed jobs |
+| Release run fails for a passing reason | Re-run the failed jobs within 7 days, while the artifacts exist; after that, re-run all jobs |
+| Wrong version tag on `main` | It counts as a release and can only be removed by lifting the tag ruleset, which only the user can do |
 | Release run fails because of the tagged files (versions, workflow pin) | The tag cannot be moved or deleted: fix and use the next `-dev.N` or patch version. Only the user can lift the tag ruleset. A dry run first avoids this |
 | Schedule disabled by inactivity | `fleet` re-enables it |
 | Trusted publisher expired | Delete and create it again |

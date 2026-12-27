@@ -43,8 +43,8 @@ The core rules are in the shared rules block of `AGENTS.md`. Read them first. Th
 Do not tag until every step is done for every publishable package.
 
 1. In a baseline checkout, with npm logged in, run `node scripts/baseline.mjs gate <project-path>`. It publishes, configures and tags nothing.
-2. For each package it reports missing, ask the user to publish it once by hand (suggested version `0.0.0`), then run `gate` again.
-3. Have the user run the `npm trust github` and `npm trust list` commands that it prints, and confirm that the trusted publisher names `release.yml`. Both need two-factor authentication and npm 11.15 or later. `gate` cannot check this step.
+2. For each package it reports missing, ask the user to publish it once by hand as `0.0.0`, never as a real release version, then run `gate` again.
+3. The maintainer, not an agent, runs `npm trust list`, revokes a publisher that names another repository or file (`npm trust revoke <name> --id <id>`), then runs the `npm trust github` command that `gate` prints, and confirms that the trusted publisher names `release.yml`. These commands need two-factor authentication and npm 11.15 or later. `gate` cannot check this step.
 4. Tag within 2 days of configuring a new trusted publisher.
 
 ## Releasing
@@ -55,7 +55,7 @@ All packages of a repository share one version and release together.
 2. Before the first publish of a package, pass the [publish gate](#publish-gate).
 3. Optionally, make a dev release: do a dry run, then tag `dev` with `vX.Y.Z-dev.N` when the user asks.
 4. Merge `dev` into `main` once CI passes. Do a dry run, then tag `main` with `vX.Y.Z` when the user asks.
-5. After the release is published, fast-forward `dev` as under [Versions and tags](#versions-and-tags). Have the user run the `npm deprecate` commands from the job summary of the release run.
+5. After the release is published, fast-forward `dev` as under [Versions and tags](#versions-and-tags). The maintainer, not an agent, runs the `npm deprecate` commands from the job summary of the release run.
 
 ### Dry run
 
@@ -65,7 +65,7 @@ Do a dry run before creating a tag, because a `v*` tag cannot be moved or delete
 gh workflow run release.yml --ref dev -f tag=vX.Y.Z-dev.N
 ```
 
-For a release, use `--ref main -f tag=vX.Y.Z`. A dry run publishes, creates and deletes nothing. It only warns about branch ancestry and a package missing from npm, so it does not replace the publish gate.
+For a release, use `--ref main -f tag=vX.Y.Z`. A manual run works only once `release.yml` is on the default branch, so a new adopter merges it into `main` first. A dry run publishes, creates and deletes nothing. It only warns about branch ancestry and a package missing from npm, so it does not replace the publish gate.
 
 ## Rust toolchain
 
