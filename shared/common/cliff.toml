@@ -47,6 +47,6 @@ commit_parsers = [
   { message = "^refactor", group = "<!-- 3 -->Refactoring" },
   { message = "^docs", group = "<!-- 4 -->Documentation" },
   { message = "^revert", group = "<!-- 5 -->Reverts" },
-  { message = "^(build|chore)\\(deps\\)", group = "<!-- 6 -->Dependencies" },
+  { message = "^(build|chore)\\(deps(-dev)?\\)", group = "<!-- 6 -->Dependencies" },
   { message = "^(build|chore|ci|style|test)", skip = true },
 ]
