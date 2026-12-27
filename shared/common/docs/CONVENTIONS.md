@@ -25,6 +25,7 @@ The core rules are in the shared rules block of `AGENTS.md`. Read them first. Th
 | Push to `dev` | Checks |
 | Pull request to `dev` or `main` | Checks |
 | Release or dev release tag | Release |
+| Manual run of the release workflow | Release dry run |
 | Push to any other work branch | Nothing |
 
 - Treat the CI result as authoritative over a local result.
@@ -41,10 +42,40 @@ The core rules are in the shared rules block of `AGENTS.md`. Read them first. Th
 
 Do not tag until every step is done for every publishable package.
 
-1. Check that the package exists on npm. If it does not, ask the user to publish it once by hand (suggested version `0.0.0`).
-2. Give the user the `npm trust github` command that grants `release.yml` permission to publish.
-3. Have the user run it and confirm with `npm trust list`. Both need two-factor authentication and npm 11.15 or later.
+1. In a baseline checkout, with npm logged in, run `node scripts/baseline.mjs gate <project-path>`. It publishes, configures and tags nothing.
+2. For each package it reports missing, ask the user to publish it once by hand (suggested version `0.0.0`), then run `gate` again.
+3. Have the user run the `npm trust github` and `npm trust list` commands that it prints, and confirm that the trusted publisher names `release.yml`. Both need two-factor authentication and npm 11.15 or later. `gate` cannot check this step.
 4. Tag within 2 days of configuring a new trusted publisher.
+
+## Releasing
+
+All packages of a repository share one version and release together.
+
+1. On a work branch off `dev`, set the version everywhere: `Cargo.toml`, followed by `cargo update --workspace`, and each `package.json`. Run `git cliff --tag vX.Y.Z -o CHANGELOG.md`, commit as `chore(release): vX.Y.Z` and merge into `dev`.
+2. Before the first publish of a package, pass the [publish gate](#publish-gate).
+3. Optionally, make a dev release: do a dry run, then tag `dev` with `vX.Y.Z-dev.N` when the user asks.
+4. Merge `dev` into `main` once CI passes. Do a dry run, then tag `main` with `vX.Y.Z` when the user asks.
+5. After the release is published, fast-forward `dev` as under [Versions and tags](#versions-and-tags). Have the user run the `npm deprecate` commands from the job summary of the release run.
+
+### Dry run
+
+Do a dry run before creating a tag, because a `v*` tag cannot be moved or deleted:
+
+```sh
+gh workflow run release.yml --ref dev -f tag=vX.Y.Z-dev.N
+```
+
+For a release, use `--ref main -f tag=vX.Y.Z`. A dry run publishes, creates and deletes nothing. It only warns about branch ancestry and a package missing from npm, so it does not replace the publish gate.
+
+## Rust toolchain
+
+Declare extra targets and components in `rust-toolchain.toml` at the project root. `rustup` applies it both locally and in CI:
+
+```toml
+[toolchain]
+channel = "stable"
+targets = ["wasm32-unknown-unknown"]
+```
 
 ## Dependencies
 
@@ -75,7 +106,7 @@ Put badges under the title, and include only those that apply.
 | Badge | Public | Private |
 | --- | --- | --- |
 | Dev checks: native workflow badge with `?branch=dev` | Yes | Yes |
-| Release: native workflow badge without a branch filter | Yes | Yes |
+| Release: native workflow badge with `?event=push`, which leaves out dry runs | Yes | Yes |
 | Latest release, npm version, license, GitHub Sponsors | shields.io | Static badges only |
 
 ## Repository settings
@@ -95,6 +126,15 @@ Put badges under the title, and include only those that apply.
 
 - License public repositories `MIT`.
 - Mark private repositories `UNLICENSED`, with an "All rights reserved" notice.
+
+## First commit
+
+For a new repository:
+
+1. Commit on `main`, including the CI files.
+2. Run `sh scripts/check.sh`, then push `main`.
+3. Create `dev` from `main` and push it at once, so that CI checks the same commit.
+4. Fix a failure through a work branch before merging anything else.
 
 ## Setup per clone
 
