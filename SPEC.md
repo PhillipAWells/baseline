@@ -605,8 +605,8 @@ Adopted projects receive these files on their next `sync`. An existing, differen
 **`scripts/maintenance.mjs`**, `--project <dir> --repo <owner/name> [--dry-run]`:
 
 - The source is the checkout containing the script; `latest` is its highest release tag, without fetching.
-- Runs `inspect`, then `syncIssue`. With `--dry-run` it prints the report, never calls `gh` and exits 0.
-- Exit 1 when the report has an `error` (after posting it) or the issue cannot be written; otherwise 0, also with findings.
+- Runs `inspect`, then `syncIssue`. With `--dry-run` it prints the report instead and never calls `gh`.
+- Exit 1 when the report has an `error` (after posting or printing it) or the issue cannot be written; otherwise 0, also with findings.
 - The code is the pinned release, so it evaluates locks written by older releases. If `dev` is synced to a newer release than the workflow on `main` pins and it cannot be read, that appears as `error` in the issue.
 
 **The issue:** only open issues created by `github-actions[bot]` with the exact title `Baseline drift` are touched (`repos/<repo>/issues?state=open&creator=github-actions%5Bbot%5D`, excluding pull requests). With findings: create it, or update the body if it changed. Without findings: comment that the project is current and close it.

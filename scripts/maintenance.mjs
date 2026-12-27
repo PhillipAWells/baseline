@@ -28,12 +28,8 @@ export function main(args, { gh = runGh } = {}) {
   const project = projectPath([values.project]);
   // The source is this checkout, at the release the caller pins; no fetch.
   const report = inspect({ project, ...openSource({ 'no-fetch': true }) });
-  if (values['dry-run']) {
-    console.log(renderIssue(report));
-    return 0;
-  }
-
-  console.log(`issue: ${syncIssue({ gh, repo: values.repo, report })}`);
+  if (values['dry-run']) console.log(renderIssue(report));
+  else console.log(`issue: ${syncIssue({ gh, repo: values.repo, report })}`);
   if (report.error === null) return 0;
   console.error(`baseline: ${report.error}`);
   return 1;

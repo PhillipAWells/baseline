@@ -276,11 +276,14 @@ describe('maintenance.mjs', () => {
     assert.match(github.issues[0].body, /## Error\n\n {4}.*baseline\.lock/);
   });
 
-  test('a dry run prints the report, never calls gh and exits 0', (t) => {
+  test('a dry run prints the report and never calls gh', (t) => {
     const output = t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'error', () => {});
     const gh = () => assert.fail('gh was called');
-    assert.equal(main([...args(broken()), '--dry-run'], { gh }), 0);
-    assert.match(output.mock.calls[0].arguments[0], /## Error/);
+    assert.equal(main([...args(createRepository('plain')), '--dry-run'], { gh }), 0);
+    assert.match(output.mock.calls[0].arguments[0], /`not-adopted`/);
+    assert.equal(main([...args(broken()), '--dry-run'], { gh }), 1);
+    assert.match(output.mock.calls[1].arguments[0], /## Error/);
 
     const child = run(...args(adopted()), '--dry-run');
     assert.equal(child.status, 0, child.stderr);
