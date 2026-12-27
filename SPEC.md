@@ -339,7 +339,7 @@ fleet [--owner <login>] [--exclude <owner/repo>]... [--enable-schedules] [--json
 Reports every repository of an owner. It runs only on the maintainer's machine: with `GITHUB_ACTIONS=true` it exits 2, because its output names private repositories. It never runs code from a repository it inspects.
 
 - `--owner` defaults to the `gh` login. Repositories: `gh repo list <owner> --no-archived --source --limit 1000` (no forks). The baseline source repository (slug of its `origin`) and `--exclude` entries are skipped.
-- Each repository is cloned into a temporary directory with `gh repo clone <slug> <dir> -- --quiet --depth 1 --branch dev` and removed afterwards. Without a `dev` branch, the default branch is cloned and `no-dev-branch` is reported.
+- Each repository is cloned into a temporary directory with `gh repo clone <slug> <dir> -- --quiet --depth 1 --branch dev --config core.hooksPath=/dev/null` and removed afterwards. Without a `dev` branch, the default branch is cloned, with the same `--config`, and `no-dev-branch` is reported. The `--config` option keeps hooks of an inspected repository from running: a relative global `core.hooksPath` would otherwise resolve inside the clone.
 - The clone is inspected with `inspect` (section 11).
 - For adopted repositories only: the settings are checked, and the workflows are read with `gh api repos/<slug>/actions/workflows`.
 
