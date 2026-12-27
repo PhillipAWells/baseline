@@ -299,11 +299,11 @@ describe('maintenance.mjs', () => {
 describe('workflow', () => {
   const text = readFileSync(join(repo, '.github/workflows/baseline-maintenance.yml'), 'utf8');
 
-  test('uses the permissions of the caller and pins every action', () => {
+  test('uses the permissions of the caller and actions by major tag', () => {
     assert.doesNotMatch(text, /^\s*permissions:/m);
     const uses = text.match(/uses:.*/g);
     assert.equal(uses.length, 3);
-    for (const line of uses) assert.match(line, /^uses: [\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+\r?$/);
+    for (const line of uses) assert.match(line, /^uses: [\w./-]+@v\d+\r?$/);
   });
 
   test('is run by CI as a dry run', () => {

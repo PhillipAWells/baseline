@@ -10,7 +10,7 @@
     "delete_branch_on_merge": true
   },
   "sponsorships": true,
-  "actions": { "default_workflow_permissions": "read", "can_approve_pull_request_reviews": false },
+  "actions": { "default_workflow_permissions": "read", "can_approve_pull_request_reviews": false, "sha_pinning_required": false },
   "vulnerabilityAlerts": true,
   "automatedSecurityFixes": false,
   "public": { "secretScanning": true, "pushProtection": true, "privateVulnerabilityReporting": true },

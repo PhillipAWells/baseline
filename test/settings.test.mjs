@@ -188,7 +188,7 @@ describe('checkSettings', () => {
     assert.equal(items[branchKey].actual, null);
     assert.equal(items['branches.main'].status, 'ok');
     assert.equal(items.description.status, 'ok');
-    assert.equal(items['actions.sha_pinning_required'], undefined);
+    assert.equal(items['actions.sha_pinning_required'].status, 'ok');
   });
 
   test('reports a missing value as unknown, and empty description and topics as advice', () => {
@@ -320,6 +320,14 @@ describe('applySettings', () => {
       allowed_actions: 'selected',
       sha_pinning_required: true,
     });
+  });
+
+  test('turns required SHA pinning off', () => {
+    const fake = github();
+    fake.state.actions.sha_pinning_required = true;
+    assert.equal(byKey(check(fake))['actions.sha_pinning_required'].status, 'differs');
+    assert.equal(byKey(apply(fake))['actions.sha_pinning_required'].status, 'applied');
+    assert.equal(fake.state.actions.sha_pinning_required, false);
   });
 
   test('applies public items only to public repositories', () => {

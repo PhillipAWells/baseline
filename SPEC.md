@@ -557,7 +557,7 @@ This repository uses its own files: root copies of verbatim files are identical 
 - Node 25 and later do not ship Corepack ([release notes](https://nodejs.org/blog/release/v25.0.0)). Corepack 0.37.0 requires Node `^22.22.2 || ^24.15.0 || >=26.0.0` ([registry](https://registry.npmjs.org/corepack/latest)).
 - Node 22 reaches end of life on 2027-04-30 ([schedule](https://raw.githubusercontent.com/nodejs/Release/main/schedule.json)).
 
-**Action pinning.** In every workflow of this repository, third-party actions are pinned by full commit SHA with a version comment (`uses: owner/action@<sha> # vN.N.N`). Local `./` references need no pin. A test enforces this.
+**Action versions.** In every workflow of this repository, third-party actions are used by major version tag (`uses: owner/action@vN`), not by commit SHA, so that updates apply as soon as they are released. Local `./` references need no version. A test enforces this.
 
 ### 15.2 Caller and Dependabot templates
 
@@ -634,7 +634,7 @@ Adopted projects receive these files on their next `sync`. An existing, differen
     "delete_branch_on_merge": true
   },
   "sponsorships": true,
-  "actions": { "default_workflow_permissions": "read", "can_approve_pull_request_reviews": false },
+  "actions": { "default_workflow_permissions": "read", "can_approve_pull_request_reviews": false, "sha_pinning_required": false },
   "vulnerabilityAlerts": true,
   "automatedSecurityFixes": false,
   "public": { "secretScanning": true, "pushProtection": true, "privateVulnerabilityReporting": true },
@@ -667,22 +667,23 @@ Adopted projects receive these files on their next `sync`. An existing, differen
 | `public.secretScanning`, `public.pushProtection` | `PATCH` on the repository, `security_and_analysis.{secret_scanning,secret_scanning_push_protection}.status` |
 | `organizationPrivate.allowForking` | `PATCH` on the repository, `allow_forking`; only organization-owned private repositories |
 | `actions.default_workflow_permissions`, `actions.can_approve_pull_request_reviews` | `GET`/`PUT actions/permissions/workflow` ([docs](https://docs.github.com/en/rest/actions/permissions#set-default-workflow-permissions-for-a-repository)) |
-| `actions.sha_pinning_required` (optional key) | `GET`/`PUT actions/permissions`; `PUT` requires `enabled`, so send the current `enabled` and `allowed_actions` with it ([docs](https://docs.github.com/en/rest/actions/permissions#set-github-actions-permissions-for-a-repository)) |
+| `actions.sha_pinning_required` | `GET`/`PUT actions/permissions`; `PUT` requires `enabled`, so send the current `enabled` and `allowed_actions` with it ([docs](https://docs.github.com/en/rest/actions/permissions#set-github-actions-permissions-for-a-repository)) |
 | `vulnerabilityAlerts` | `GET` (204 on, 404 off), `PUT`/`DELETE vulnerability-alerts` ([docs](https://docs.github.com/en/rest/repos/repos#enable-vulnerability-alerts)) |
 | `automatedSecurityFixes` | `GET`, `PUT`/`DELETE automated-security-fixes` (404 off) |
 | `public.privateVulnerabilityReporting` | `GET`, `PUT`/`DELETE private-vulnerability-reporting` |
-| `rulesets` | `GET`/`POST rulesets`, `GET`/`PUT rulesets/{id}`, matched by name; other rulesets are left alone ([docs](https://docs.github.com/en/rest/repos/rules)) |
+| `rulesets` | `GET`/`POST rulesets`, `GET`/`PUT rulesets/{id}`, matched by name, else by equivalent content; other rulesets are left alone ([docs](https://docs.github.com/en/rest/repos/rules)) |
 | `branches` | `GET branches/{branch}`; a missing branch is reported, not created |
 
 Rules:
 
 - Visibility and owner type come from the repository itself.
 - Apply order: repository settings except `delete_branch_on_merge`, sponsorships, actions, alerts, security fixes, public items, rulesets, then `delete_branch_on_merge`.
+- A desired ruleset with no ruleset of its name is satisfied by an existing one under another name with the same target, enforcement, bypass list, conditions and rules (ignoring list order and `false` rule parameters). It is reported as `ok` with that name, and nothing is written. A ruleset of the same name is always the one compared and updated.
 - `delete_branch_on_merge` is `skipped` unless the branch ruleset is in place afterwards, because a merged `dev` to `main` pull request would delete `dev`.
 - `default_branch` is `skipped` while `main` does not exist.
 - A refused setting is reported, never skipped silently, and the remaining items are still applied. If rulesets are refused, branch protection is set by hand.
 - `sponsorships` shows the Sponsor button. `.github/FUNDING.yml` does not turn it on: the setting was off on this repository although the file exists.
-- `actions.sha_pinning_required` is supported but not in `settings.json`: turning it on makes every workflow that uses an action by tag fail, so it follows the pinning of a repository's own workflows.
+- `actions.sha_pinning_required` is `false`: workflows use actions by major version tag (section 15.1), and required pinning makes such workflows fail.
 - User-owned private repositories are not eligible for secret scanning ([docs](https://docs.github.com/en/code-security/secret-scanning/introduction/about-secret-scanning)).
 - Description and topics are per project: empty ones are `advice`.
 
@@ -723,9 +724,9 @@ One caller, `release.yml`, triggers on exactly `v[0-9]+.[0-9]+.[0-9]+` and `v[0-
   - `check-windows`: the same on `windows-latest` with Node 24, `shell: bash`. The tool runs on the maintainer's Windows machine, and some tests only run there. Standard runners are free for public repositories ([billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)).
   - `fixtures-node`, `fixtures-rust`: call `./.github/workflows/checks.yml` on `test/fixtures/node-app` and `rust-app`. A fixture is a minimal project with its own stub `scripts/check.sh` and no dependencies or shared files; the shared scripts are covered by the tests.
   - `maintenance-dry-run`: calls `./.github/workflows/baseline-maintenance.yml` with `dry-run: true`.
-- `maintenance.yml` (weekly, manual): `node scripts/node-schedule.mjs` fails when the `node-versions` default of `checks.yml` or the matrix of `ci.yml` differs from the LTS lines that have started and not ended in the [release schedule](https://raw.githubusercontent.com/nodejs/Release/main/schedule.json). `--schedule <file>` reads a local copy. It exports `supportedLts(schedule, date) -> number[]` and `declaredVersions(yamlText) -> number[]`.
+- `maintenance.yml` (weekly, manual): `node scripts/node-schedule.mjs` fails when the `node-versions` default of `checks.yml` or the matrix of `ci.yml` differs from the lines that have entered LTS (`lts` date reached) and not reached their end date in the [release schedule](https://raw.githubusercontent.com/nodejs/Release/main/schedule.json). `--schedule <file>` reads a local copy. It exports `supportedLts(schedule, date) -> number[]` and `declaredVersions(yamlText) -> number[]`.
 - `dependabot.yml`: `github-actions` only, with scoped commit prefix and grouping as in section 15.2.
-- `release.yml`: unchanged except for action pinning.
+- `release.yml`: unchanged except for action versions.
 
 ## 16. Repository rules
 

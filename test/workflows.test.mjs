@@ -4,11 +4,11 @@ import { describe, test } from 'node:test';
 
 const WORKFLOWS = new URL('../.github/workflows/', import.meta.url);
 
-// A local reference, or a full commit SHA with its version as a comment.
-const PINNED = /^(\.\/\S+|[^\s@]+@[0-9a-f]{40} # v\d+\.\d+\.\d+)$/;
+// A local reference, or a major version tag, so that updates apply as released.
+const ALLOWED = /^(\.\/\S+|[^\s@]+@v\d+)$/;
 
 describe('workflows', () => {
-  test('pin every third-party action by commit SHA', () => {
+  test('use every third-party action by its major version tag', () => {
     const references = readdirSync(WORKFLOWS)
       .filter((file) => /\.ya?ml$/.test(file))
       .flatMap((file) =>
@@ -19,7 +19,7 @@ describe('workflows', () => {
 
     assert.ok(references.length > 0, 'no uses: lines found');
     for (const { file, reference } of references) {
-      assert.match(reference, PINNED, `${file}: ${reference}`);
+      assert.match(reference, ALLOWED, `${file}: ${reference}`);
     }
   });
 });
