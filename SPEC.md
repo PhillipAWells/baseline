@@ -752,7 +752,7 @@ These apply to every project. Core rules are in the `AGENTS.md` block; detail is
 
 **Detail (`docs/CONVENTIONS.md`):**
 
-- **Versions:** `vX.Y.Z` on `main`; `vX.Y.Z-dev.N` on `dev`, naming the release being worked toward. While the major version is `0` (early alpha or beta development), in `0.x.y`, `x` increments for major breaking changes and `y` for minor additive changes and fixes. After a release, dev builds at or below it are removed (GitHub releases and container dev versions deleted, npm versions deprecated); tags are kept.
+- **Versions:** `vX.Y.Z` on `main`; `vX.Y.Z-dev.N` on `dev`, naming the release being worked toward. After a release tag is published, including a hotfix release, `dev` is fast-forwarded to `main`, or `main` is merged into `dev` if `dev` has diverged, and `dev` is pushed: the tag must be an ancestor of `dev` so that git-cliff keeps earlier releases as separate sections in `CHANGELOG.md`. While the major version is `0` (early alpha or beta development), in `0.x.y`, `x` increments for major breaking changes and `y` for minor additive changes and fixes. After a release, dev builds at or below it are removed (GitHub releases and container dev versions deleted, npm versions deprecated); tags are kept.
 - **Release notes:** `CHANGELOG.md` and GitHub notes are generated from commits.
 - **CI:** `dev` pushes and pull requests to `dev` or `main` run checks; tags run releases; other work-branch pushes run nothing. CI is the authority.
 - **Publishing:** npm scope `@pawells`; public packages `--access public`, private `restricted`; trusted publishing only; publish gate before every tag.

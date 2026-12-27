@@ -6,6 +6,7 @@ The core rules are in the shared rules block of `AGENTS.md`. Read them first. Th
 
 - Tag releases `vX.Y.Z` on `main`, following semantic versioning.
 - While the major version is `0`, the project is in early alpha or beta development. In `0.x.y`, increment `x` for major breaking changes and `y` for minor additive changes and fixes.
+- After a release tag is published, including a hotfix release, fast-forward `dev` to `main` (`--ff-only`) and push `dev`. If `dev` has diverged, merge `main` into `dev` instead, then push.
 - Tag dev releases `vX.Y.Z-dev.N` on `dev`, where `X.Y.Z` is the release being worked toward.
 - After `vX.Y.Z` is released, remove the dev builds for that version and older:
   - GitHub releases and their assets: delete.

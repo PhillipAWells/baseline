@@ -34,11 +34,12 @@ Single source of the files, git hooks, agent instructions and CI workflows share
 - Add no `.baseline.json` or `baseline.lock` to this repository.
 - Hook setup, once per clone, run by the user: `git config core.hooksPath .githooks`
 
-Before tagging `vX.Y.Z`:
+To release `vX.Y.Z`:
 
 1. On a work branch off `dev`, run `git cliff --tag vX.Y.Z -o CHANGELOG.md`.
 2. Commit it as `chore(release): vX.Y.Z`, merge into `dev`, then merge `dev` into `main`.
 3. Tag the commit on `main`.
+4. After the tag is published, fast-forward `dev` to `main` (`--ff-only`) and push `dev`. If `dev` has diverged, merge `main` into `dev` instead, then push.
 
 ## Read on demand
 
