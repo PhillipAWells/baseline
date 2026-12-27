@@ -1,17 +1,22 @@
 // Entry point of the release workflow; see SPEC.md sections 11 and 15.6.
 import { parseArgs } from 'node:util';
 import { BaselineError } from './lib/errors.mjs';
+import * as publish from './lib/release-publish.mjs';
 import * as release from './lib/release.mjs';
 
 // Each module adds its subcommands as `{ options, run(values) }`.
-const COMMANDS = { ...release.commands };
+const COMMANDS = { ...release.commands, ...publish.commands };
 
 const USAGE = `Usage: node scripts/release.mjs <command> [options]
 
 verify  --project <dir> --repo <owner/name> --private <true|false> --tag <tag> --sha <commit>
         [--cargo-metadata <file>] [--dry-run]
 stamp   --project <dir> --version <X.Y.Z[-dev.N]>
-pack    --project <dir> --out <dir>`;
+pack    --project <dir> --out <dir>
+publish --packages <dir> --version <X.Y.Z[-dev.N]> --repo <owner/name> --access <public|restricted>
+        [--dry-run]
+github-release --project <dir> --repo <owner/name> --tag <tag> --notes <file> [--dry-run]
+cleanup --project <dir> --repo <owner/name> --tag <tag> [--dry-run]`;
 
 async function main(args) {
   const [name, ...rest] = args;
