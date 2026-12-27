@@ -1,0 +1,6 @@
+{
+  "name": "node-app",
+  "private": true,
+  "license": "MIT",
+  "packageManager": "yarn@4.19.0"
+}

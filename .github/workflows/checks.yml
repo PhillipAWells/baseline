@@ -1,0 +1,59 @@
+# Reusable checks for every project type: runs the project's scripts/check.sh.
+# A project with both types sets up both toolchains in one job.
+name: Checks
+
+on:
+  workflow_call:
+    inputs:
+      node:
+        description: Set up Node and Corepack, with one job per entry of node-versions
+        type: boolean
+        default: false
+      rust:
+        description: Set up the latest stable Rust with rustfmt and clippy
+        type: boolean
+        default: false
+      node-versions:
+        description: JSON array of the Node versions to test
+        type: string
+        default: '["22","24","26"]'
+      working-directory:
+        description: Project root within the repository
+        type: string
+        default: .
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Without node there is one job and no Node setup.
+        node: ${{ fromJSON(inputs.node && inputs.node-versions || '[""]') }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - if: inputs.node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+
+      # Node 25 and later do not ship Corepack.
+      - if: inputs.node
+        run: |
+          npm install -g corepack@0.37.0
+          corepack enable
+
+      - if: inputs.rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+
+      - run: sh scripts/check.sh
+        working-directory: ${{ inputs.working-directory }}

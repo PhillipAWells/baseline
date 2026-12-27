@@ -1,0 +1,36 @@
+{
+  "branches": ["main", "dev"],
+  "repository": {
+    "default_branch": "main",
+    "allow_merge_commit": true,
+    "allow_squash_merge": false,
+    "allow_rebase_merge": false,
+    "has_issues": true,
+    "pull_request_creation_policy": "collaborators_only",
+    "delete_branch_on_merge": true
+  },
+  "sponsorships": true,
+  "actions": { "default_workflow_permissions": "read", "can_approve_pull_request_reviews": false, "sha_pinning_required": false },
+  "vulnerabilityAlerts": true,
+  "automatedSecurityFixes": false,
+  "public": { "secretScanning": true, "pushProtection": true, "privateVulnerabilityReporting": true },
+  "organizationPrivate": { "allowForking": false },
+  "rulesets": [
+    {
+      "name": "baseline: protect main and dev",
+      "target": "branch",
+      "enforcement": "active",
+      "bypass_actors": [],
+      "conditions": { "ref_name": { "include": ["refs/heads/main", "refs/heads/dev"], "exclude": [] } },
+      "rules": [{ "type": "deletion" }, { "type": "non_fast_forward" }]
+    },
+    {
+      "name": "baseline: protect version tags",
+      "target": "tag",
+      "enforcement": "active",
+      "bypass_actors": [],
+      "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
+      "rules": [{ "type": "deletion" }, { "type": "update", "parameters": { "update_allows_fetch_and_merge": false } }]
+    }
+  ]
+}

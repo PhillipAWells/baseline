@@ -27,6 +27,8 @@ Single source of the files, git hooks, agent instructions and CI workflows share
 - Check: `sh scripts/check.sh`
 - Test only: `node --test`
 - CLI: `node scripts/baseline.mjs <init|sync|status> <project-path> [options]`; `--help` lists the options.
+- Repository settings: `node scripts/baseline.mjs settings <owner/repo>` checks only. Add `--apply` only when the user asks.
+- All repositories: `node scripts/baseline.mjs fleet`. Its output names private repositories; never copy it into this repository.
 - Use Node 22 or later. Add no npm dependencies.
 - Edit shared files in `shared/`, never only in the root copy or block. Then update the root copy or block to match.
 - Add no `.baseline.json` or `baseline.lock` to this repository.
@@ -44,3 +46,4 @@ Before tagging `vX.Y.Z`:
 - `SPEC.md` sections 4 and 13: before changing `manifest.json` or `shared/`.
 - `SPEC.md` sections 10 and 11: before changing `scripts/`.
 - `SPEC.md` section 14: before writing tests in `test/`.
+- `SPEC.md` section 15: before changing workflows, `shared/templates/`, `settings.json`, or the drift or settings code.
