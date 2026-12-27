@@ -45,6 +45,12 @@ export function hasFindings({ status, error, deps }) {
 // Values come from project files: a code span keeps them from mentioning users or adding markup.
 const code = (value) => `\`${String(value).replace(/[`\r\n]+/g, ' ')}\``;
 
+function describeState(state, { renamed }) {
+  if (state !== 'renamed') return STATES[state];
+  const { repo, origin } = renamed;
+  return `\`.baseline.json\` has ${code(repo)}, origin is ${code(origin)}; run ${code(`sync --repo ${origin}`)}`;
+}
+
 export function renderIssue(report) {
   const { status, error, deps } = report;
   const lines = [
@@ -58,7 +64,10 @@ export function renderIssue(report) {
   if (status?.version) lines.push('', `Version ${code(status.version)}, latest ${code(status.latest)}.`);
   // Indented, so that no content of the message can end the code block.
   section('Error', error === null ? [] : error.split(/\r?\n/).map((line) => `    ${line}`));
-  section('State', (status?.states ?? []).map((state) => `- ${code(state)}: ${STATES[state]}`));
+  section(
+    'State',
+    (status?.states ?? []).map((state) => `- ${code(state)}: ${describeState(state, status)}`),
+  );
   section('Modified', (status?.modified ?? []).map((path) => `- ${code(path)}`));
   section('Stale', (status?.stale ?? []).map((path) => `- ${code(path)}`));
   section(

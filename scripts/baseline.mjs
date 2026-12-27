@@ -20,6 +20,7 @@ const USAGE = `Usage: node scripts/baseline.mjs <init|sync|status> <project-path
 init     [--repo <owner/name>] [--type node|rust]... [--visibility public|private]
          [--unmanaged <path>]... [--to vX.Y.Z] [--force]
 sync     [--to vX.Y.Z] [--force] [--in-place] [--worktree-root <dir>]
+         [--repo <owner/name>] [--no-commit]
 status   [--json]
 settings [--apply] [--json]
 fleet    [--owner <login>] [--exclude <owner/repo>]... [--enable-schedules] [--json]

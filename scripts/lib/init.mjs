@@ -7,7 +7,7 @@ import { BaselineError } from './errors.mjs';
 import { git, tagCommit } from './git.mjs';
 import { LOCK_FILE, parseLock, serializeLock } from './lock.mjs';
 import { findLinks, loadExpected, nextLock, planChanges } from './plan.mjs';
-import { openSource, projectPath, readerFor } from './status.mjs';
+import { openSource, originSlug, projectPath, readerFor } from './status.mjs';
 
 export const options = {
   repo: { type: 'string' },
@@ -17,8 +17,6 @@ export const options = {
   to: { type: 'string' },
   force: { type: 'boolean' },
 };
-
-const ORIGIN = /^(?:https:\/\/github\.com\/|git@github\.com:)([^/]+\/[^/]+?)(?:\.git)?$/;
 
 export function requireRoot(project) {
   const args = ['rev-parse', '--is-inside-work-tree', '--show-prefix'];
@@ -141,11 +139,6 @@ export function applyPlan(project, { expected, actions }) {
   }
 }
 
-function originSlug(project) {
-  const { status, stdout } = git(project, ['remote', 'get-url', 'origin'], { allowFailure: true });
-  return status === 0 ? ORIGIN.exec(stdout.trim())?.[1] : undefined;
-}
-
 function configFrom(project, values) {
   const text = readerFor(project)(CONFIG_FILE);
   if (text !== null) {
@@ -157,7 +150,7 @@ function configFrom(project, values) {
     return parseConfig(text);
   }
 
-  const { repo = originSlug(project), type = [], visibility, unmanaged = [] } = values;
+  const { repo = originSlug(project) ?? undefined, type = [], visibility, unmanaged = [] } = values;
   if (visibility === undefined) throw new BaselineError('--visibility is required', 2);
   if (repo === undefined) {
     throw new BaselineError('--repo is required: origin is not a GitHub repository', 2);
@@ -181,8 +174,10 @@ export async function run(positionals, values) {
   writeFileSync(join(project, CONFIG_FILE), serializeConfig(config));
   applyPlan(project, plan);
 
-  console.log(`
-Adopted ${release.version}. Nothing was committed. Left to you:
+  const staged = plan.expected.files.filter((file) => file.executable).map((file) => file.path);
+  console.log(`\nAdopted ${release.version}. Nothing was committed.`);
+  if (staged.length > 0) console.log(`Staged, to record the executable bit: ${staged.join(', ')}`);
+  console.log(`Left to you:
 - Run: git config core.hooksPath .githooks
 - JetBrains Junie IDE plugin: set the guidelines path to AGENTS.md`);
   return 0;
