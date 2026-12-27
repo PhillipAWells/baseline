@@ -7,7 +7,7 @@ This repository is public. It must never contain private information, private re
 | Part | Iteration | Status |
 | --- | --- | --- |
 | Shared files, `init`, `sync`, `status`, hand-edit checks | 1 | Released in `v0.1.0` (sections 1 to 14) |
-| CI and maintenance workflows, Dependabot, repository settings, `fleet` | 2 | Contract below (sections 10, 11 and 15) |
+| CI and maintenance workflows, Dependabot, repository settings, `fleet` | 2 | Released in `v0.1.1` (sections 10, 11 and 15) |
 | Release workflows, publish gate, cleanup | 3 | Planned (section 15.6) |
 
 A planned section records the approved design. It is made exact when its iteration starts.
@@ -41,9 +41,9 @@ Source files avoid names that Git, editors or agents act on inside this reposito
 ## 2. Versioning and distribution
 
 - baseline is released with semantic version tags `vX.Y.Z`. Dev tags `vX.Y.Z-dev.N` are never synced.
-  - MAJOR: a project must act (new config value, removed file, changed workflow input).
-  - MINOR: new files or features.
-  - PATCH: fixes.
+  - A breaking change is one where a project must act (new config value, removed file, changed workflow input).
+  - While the major version is `0` (early alpha or beta development), in `0.x.y`, `x` increments for breaking changes and `y` for additive changes (new files or features) and fixes.
+  - From `v1.0.0`, MAJOR increments for breaking changes, MINOR for new files or features and PATCH for fixes.
 - The first release is `v0.1.0`. `v1.0.0` follows after a pilot project has published successfully.
 - The tool reads `manifest.json` and all source files from the Git objects of the release tag, never from the working tree. The state of the local checkout does not affect what is written.
 - Projects record the version and the commit SHA. Caller workflows pin the reusable workflows to that SHA.
@@ -752,7 +752,7 @@ These apply to every project. Core rules are in the `AGENTS.md` block; detail is
 
 **Detail (`docs/CONVENTIONS.md`):**
 
-- **Versions:** `vX.Y.Z` on `main`; `vX.Y.Z-dev.N` on `dev`, naming the release being worked toward. After a release, dev builds at or below it are removed (GitHub releases and container dev versions deleted, npm versions deprecated); tags are kept.
+- **Versions:** `vX.Y.Z` on `main`; `vX.Y.Z-dev.N` on `dev`, naming the release being worked toward. While the major version is `0` (early alpha or beta development), in `0.x.y`, `x` increments for major breaking changes and `y` for minor additive changes and fixes. After a release, dev builds at or below it are removed (GitHub releases and container dev versions deleted, npm versions deprecated); tags are kept.
 - **Release notes:** `CHANGELOG.md` and GitHub notes are generated from commits.
 - **CI:** `dev` pushes and pull requests to `dev` or `main` run checks; tags run releases; other work-branch pushes run nothing. CI is the authority.
 - **Publishing:** npm scope `@pawells`; public packages `--access public`, private `restricted`; trusted publishing only; publish gate before every tag.

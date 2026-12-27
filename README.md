@@ -14,7 +14,7 @@ Available now:
 
 - The `init`, `sync` and `status` commands, which apply the shared files to a project and detect hand edits and outdated copies.
 - The shared check scripts, `pre-push` hook and agent instruction files that those commands write.
-- Reusable checks and drift workflows, and the [CI and drift files](#ci-and-drift-files) that call them. Projects receive these files from releases after `v0.1.0`.
+- Reusable checks and drift workflows, and the [CI and drift files](#ci-and-drift-files) that call them. Projects receive these files from `v0.1.1` onwards.
 - The `settings` command, which checks and applies GitHub repository settings.
 - The `fleet` command, which reports on all repositories of an owner.
 
