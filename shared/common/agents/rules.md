@@ -1,0 +1,16 @@
+## Shared rules
+
+- Do not commit on `main` or `dev`. Work in a worktree on a `feature/` or `fix/` branch off `dev`, or a `hotfix/` branch off `main`.
+- Use merge commits only. Merge hotfixes into both `main` and `dev`. Remove merged branches and worktrees.
+- Merge into `main` only a commit that passed CI. Contributors who are not code owners use pull requests.
+- Use Conventional Commits. Add no AI attribution or contributor credits.
+- Run `sh scripts/check.sh` and pass it before pushing.
+- Never use `--no-verify`, force-push or `git add -A`.
+- Create release or dev release tags only when asked.
+- Do not hand-edit `CHANGELOG.md`, files listed in `baseline.lock` or text between baseline markers.
+- Update `README.md`, `SPEC.md` and `AGENTS.md` in the same change as the code they describe.
+- Keep `AGENTS.md` to direct instructions. Point to documents by path.
+- Never commit secrets.
+- Read `CHANGELOG.md` and `git log` when you need history.
+- Read `SPEC.md`, if present, before changing public behaviour.
+- Read `docs/CONVENTIONS.md` before releasing, publishing, adding a dependency, or changing licensing, badges or repository settings.
