@@ -597,7 +597,7 @@ targets = ["wasm32-unknown-unknown"]
 
 ### `.githooks/pre-push`
 
-Fails when the working tree is not clean, then runs `scripts/check.sh`. Each clone needs `git config core.hooksPath .githooks` once, run by the user. Every project type uses `.githooks`; Husky is not used.
+Fails when the working tree is not clean, then runs `scripts/check.sh`. Before the checks it unsets the variables that point Git at the pushing repository (`git rev-parse --local-env-vars`, such as `GIT_DIR`), so that no test of a project can read or write that repository through them. Each clone needs `git config core.hooksPath .githooks` once, run by the user. Every project type uses `.githooks`; Husky is not used.
 
 ## 13. Shared file content
 
