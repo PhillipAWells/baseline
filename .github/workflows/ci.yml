@@ -17,12 +17,47 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24, 26]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
           package-manager-cache: false
       - run: sh scripts/check.sh
+
+  # The tool runs on Windows too, and some tests only run there.
+  check-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: sh scripts/check.sh
+        shell: bash
+
+  fixtures-node:
+    uses: ./.github/workflows/checks.yml
+    with:
+      node: true
+      working-directory: test/fixtures/node-app
+
+  fixtures-rust:
+    uses: ./.github/workflows/checks.yml
+    with:
+      rust: true
+      working-directory: test/fixtures/rust-app
+
+  maintenance-dry-run:
+    uses: ./.github/workflows/baseline-maintenance.yml
+    with:
+      dry-run: true

@@ -1,22 +1,28 @@
 // Command-line entry point; see SPEC.md section 10.
 import { parseArgs } from 'node:util';
 import { BaselineError } from './lib/errors.mjs';
+import * as fleet from './lib/fleet.mjs';
 import * as init from './lib/init.mjs';
+import * as settings from './lib/settings.mjs';
 import * as status from './lib/status.mjs';
 import * as sync from './lib/sync.mjs';
 
-const COMMANDS = { init, sync, status };
+const COMMANDS = { init, sync, status, settings, fleet };
 const COMMON = {
   source: { type: 'string' },
   'no-fetch': { type: 'boolean' },
   help: { type: 'boolean' },
 };
 const USAGE = `Usage: node scripts/baseline.mjs <init|sync|status> <project-path> [options]
+       node scripts/baseline.mjs settings <owner/repo> [options]
+       node scripts/baseline.mjs fleet [options]
 
-init    [--repo <owner/name>] [--type node|rust]... [--visibility public|private]
-        [--unmanaged <path>]... [--to vX.Y.Z] [--force]
-sync    [--to vX.Y.Z] [--force] [--in-place] [--worktree-root <dir>]
-status  [--json]
+init     [--repo <owner/name>] [--type node|rust]... [--visibility public|private]
+         [--unmanaged <path>]... [--to vX.Y.Z] [--force]
+sync     [--to vX.Y.Z] [--force] [--in-place] [--worktree-root <dir>]
+status   [--json]
+settings [--apply] [--json]
+fleet    [--owner <login>] [--exclude <owner/repo>]... [--enable-schedules] [--json]
 
 All commands: [--source <dir>] [--no-fetch] [--help]`;
 

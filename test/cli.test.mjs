@@ -250,6 +250,21 @@ describe('init', () => {
     assert.match(read(project, '.editorconfig'), /root = true/);
   });
 
+  test("a project's own ci.yml is a conflict unless unmanaged", () => {
+    const path = '.github/workflows/ci.yml';
+    const project = createProject({ [path]: 'name: Mine\n' });
+    const args = ['init', project, '--source', source, '--repo', 'o/n', '--visibility', 'public'];
+    const result = baseline(args);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /conflict: \.github\/workflows\/ci\.yml/);
+    assert.equal(read(project, path), 'name: Mine\n');
+    assert.equal(existsSync(join(project, 'baseline.lock')), false);
+
+    succeeds([...args, '--unmanaged', path]);
+    assert.equal(read(project, path), 'name: Mine\n');
+    assert.match(read(project, '.github/workflows/maintenance.yml'), /baseline-maintenance\.yml@[0-9a-f]{40} # v0\.1\.0\n/);
+  });
+
   test('config: origin slug, existing file, rejections', () => {
     const project = createProject();
     git(project, ['remote', 'add', 'origin', 'git@github.com:some/thing.git']);
@@ -455,6 +470,30 @@ describe('sync', () => {
     assert.match(read(project, '.editorconfig'), /# conflict/);
     succeeds(sync(project, '--in-place', '--to', old));
     assert.equal(statusOf(project, releases, 3).version, old);
+  });
+
+  test("a project's own ci.yml is a conflict when a release starts to manage it", () => {
+    // Adopted from a release without ci.yml.
+    const older = createSource();
+    const manifest = read(older, 'manifest.json');
+    const { files } = JSON.parse(manifest);
+    const path = '.github/workflows/ci.yml';
+    release(older, 'v0.2.0', {
+      'manifest.json': JSON.stringify({ schema: 1, files: files.filter((entry) => entry.dest !== path) }),
+    });
+    const project = adopted(older);
+    git(project, ['switch', '--quiet', '-c', 'feature/x']);
+    write(project, { [path]: 'name: Mine\n' });
+    commitAll(project);
+    release(older, 'v0.3.0', { 'manifest.json': manifest });
+
+    const before = head(project);
+    const result = baseline(['sync', project, '--source', older, '--in-place']);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /conflict: \.github\/workflows\/ci\.yml/);
+    assert.equal(read(project, path), 'name: Mine\n');
+    assert.equal(head(project), before);
+    assert.equal(git(project, ['status', '--porcelain']).stdout, '');
   });
 
   test('--in-place needs a clean work branch', () => {

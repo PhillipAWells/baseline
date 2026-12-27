@@ -5,6 +5,7 @@ The core rules are in the shared rules block of `AGENTS.md`. Read them first. Th
 ## Versions and tags
 
 - Tag releases `vX.Y.Z` on `main`, following semantic versioning.
+- While the major version is `0`, the project is in early alpha or beta development. In `0.x.y`, increment `x` for major breaking changes and `y` for minor additive changes and fixes.
 - Tag dev releases `vX.Y.Z-dev.N` on `dev`, where `X.Y.Z` is the release being worked toward.
 - After `vX.Y.Z` is released, remove the dev builds for that version and older:
   - GitHub releases and their assets: delete.
@@ -26,6 +27,7 @@ The core rules are in the shared rules block of `AGENTS.md`. Read them first. Th
 | Push to any other work branch | Nothing |
 
 - Treat the CI result as authoritative over a local result.
+- Do not pin GitHub Actions to commit SHAs. Use major version tags (`owner/action@vN`), so that updates apply as they are released. The baseline reusable workflows are the exception: `sync` pins them.
 
 ## Publishing
 
@@ -82,6 +84,8 @@ Put badges under the title, and include only those that apply.
 - Protect `main` and `dev` from force-push and deletion, and `v*` tags from update and deletion.
 - Restrict pull requests to collaborators. Disable forking where GitHub allows it.
 - Make the default `GITHUB_TOKEN` read-only and do not let Actions approve pull requests.
+- Do not require actions to be pinned to a commit SHA.
+- Enable the Sponsor button (the Sponsorships feature). `.github/FUNDING.yml` alone does not turn it on.
 - On public repositories, enable secret scanning push protection and private vulnerability reporting.
 - Set a description and topics. For npm packages, keep `keywords` in `package.json` matching the topics.
 - Report any setting that GitHub refuses.
