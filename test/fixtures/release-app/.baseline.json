@@ -1,0 +1,9 @@
+{
+  "repo": "PhillipAWells/baseline",
+  "types": [
+    "node",
+    "rust"
+  ],
+  "visibility": "public",
+  "unmanaged": []
+}
