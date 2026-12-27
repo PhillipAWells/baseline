@@ -21,7 +21,7 @@ after(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 3 }));
 const gitConfig = join(scratch, 'gitconfig');
 writeFileSync(gitConfig, '');
 const baseEnv = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(GIT_|CARGO_FEATURES$)/i.test(key))),
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(GIT_|CARGO_FEATURES$|BASELINE_CHECK_ONLY$)/i.test(key))),
   GIT_CONFIG_GLOBAL: gitConfig,
   GIT_CONFIG_NOSYSTEM: '1',
   GIT_AUTHOR_NAME: 'Test',
@@ -123,6 +123,43 @@ describe('check.sh: required files', () => {
     const root = project();
     for (const path of ['README.md', 'AGENTS.md', 'CHANGELOG.md', 'LICENSE']) rmSync(join(root, path));
     failsWith(root, ...['README.md', 'AGENTS.md', 'CHANGELOG.md', 'LICENSE'].map((f) => `missing required file: ${f}`));
+  });
+});
+
+describe('check.sh: seed placeholders', () => {
+  const placeholder = (path, line) => `unfilled placeholder: ${path}: ${line}`;
+  const seeds = {
+    'README.public.md': 'README.md',
+    'README.private.md': 'README.md',
+    'AGENTS.seed.md': 'AGENTS.md',
+  };
+
+  for (const [seed, path] of Object.entries(seeds)) {
+    it(`rejects every TODO line of ${seed}`, () => {
+      const content = readFileSync(join(repo, 'shared/seed', seed), 'utf8')
+        .replaceAll('\r', '')
+        .replaceAll('@@name@@', 'demo');
+      const lines = content.split('\n').filter((line) => line.includes('TODO:'));
+      assert.ok(lines.length > 0, seed);
+      const root = project();
+      write(root, path, content);
+      failsWith(root, ...lines.map((line) => placeholder(path, line)));
+    });
+  }
+
+  it('reports a CRLF placeholder without the CR', () => {
+    const root = project();
+    write(root, 'README.md', 'TODO: usage.\r\n');
+    failsWith(root, placeholder('README.md', 'TODO: usage.'), 'CRLF line endings: README.md');
+  });
+
+  it('accepts other TODO text', () => {
+    const root = project();
+    const content = ['TODO: add examples.', '- TODO: usage.', 'See TODO: description.', 'TODO: usage', ''].join('\n');
+    write(root, 'README.md', content);
+    write(root, 'AGENTS.md', content);
+    write(root, 'CHANGELOG.md', 'TODO: usage.\n');
+    passes(root);
   });
 });
 
@@ -341,6 +378,18 @@ describe('check.sh: all files', () => {
     failsWith(root, 'CRLF line endings: a b=c.txt');
   });
 
+  it('explains CRLF in yarn.lock', () => {
+    const hint = '(Yarn on Windows writes a new lockfile with CRLF; convert it to LF once)';
+    const root = project();
+    for (const path of ['yarn.lock', 'sub/yarn.lock', 'not-yarn.lock']) write(root, path, 'a\r\n');
+    failsWith(
+      root,
+      `CRLF line endings: yarn.lock ${hint}`,
+      `CRLF line endings: sub/yarn.lock ${hint}`,
+      'CRLF line endings: not-yarn.lock',
+    );
+  });
+
   it('parses *.sh files and files with an sh shebang', () => {
     const root = project();
     write(root, 'notes.txt', 'if then\n');
@@ -384,6 +433,28 @@ describe('check.sh: type and project checks', () => {
     const result = run(root, 'scripts/check.sh', { env: { STUB_LOG: log.log, STUB_FAIL: 'rust' } });
     assert.notEqual(result.status, 0);
     assert.deepEqual(log.lines(), ['node', 'rust']);
+  });
+
+  it('runs only the Node checks with BASELINE_CHECK_ONLY=node', () => {
+    const { root, log } = withTypes();
+    passes(root, { env: { STUB_LOG: log.log, BASELINE_CHECK_ONLY: 'node' } });
+    assert.deepEqual(log.lines(), ['node']);
+  });
+
+  it('runs all of them with an empty BASELINE_CHECK_ONLY', () => {
+    const { root, log } = withTypes();
+    passes(root, { env: { STUB_LOG: log.log, BASELINE_CHECK_ONLY: '' } });
+    assert.deepEqual(log.lines(), ['node', 'rust', 'project']);
+  });
+
+  it('rejects any other BASELINE_CHECK_ONLY value', () => {
+    for (const value of ['rust', 'node rust']) {
+      const { root, log } = withTypes();
+      const result = run(root, 'scripts/check.sh', { env: { STUB_LOG: log.log, BASELINE_CHECK_ONLY: value } });
+      assert.equal(result.status, 1, result.stderr);
+      assert.deepEqual(result.fails, [`FAIL: unsupported BASELINE_CHECK_ONLY: ${value}`]);
+      assert.deepEqual(log.lines(), []);
+    }
   });
 
   it('runs none of them when an earlier step failed', () => {

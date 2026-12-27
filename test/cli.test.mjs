@@ -26,7 +26,7 @@ after(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 3 }));
 
 // Isolate Git from the user's configuration and from any surrounding hook.
 for (const key of Object.keys(process.env)) {
-  if (key.startsWith('GIT_') || key === 'CARGO_FEATURES') delete process.env[key];
+  if (key.startsWith('GIT_') || key === 'CARGO_FEATURES' || key === 'BASELINE_CHECK_ONLY') delete process.env[key];
 }
 writeFileSync(join(scratch, 'gitconfig'), '');
 Object.assign(process.env, {
@@ -109,6 +109,7 @@ const init = (project, source, ...args) =>
 function adopted(source, ...args) {
   const project = createProject();
   init(project, source, ...args);
+  fillPlaceholders(project);
   commitAll(project, 'chore: adopt baseline');
   git(project, ['branch', 'dev']);
   return project;
@@ -129,6 +130,13 @@ function check(project, env = process.env) {
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   return result;
+}
+
+// Replaces the placeholders of the seeds, as check.sh requires.
+function fillPlaceholders(project) {
+  for (const path of ['README.md', 'AGENTS.md']) {
+    write(project, { [path]: read(project, path).replace(/^TODO: .*$/gm, 'Demo.') });
+  }
 }
 
 // Stub tools that log their command line; STUB_FAIL names a line that exits 7.
@@ -184,6 +192,11 @@ describe('init', () => {
     const { stdout } = init(project, source);
     assert.match(stdout, /git config core\.hooksPath \.githooks/);
     assert.match(stdout, /Junie/);
+    const unfilled = spawnSync(findShell(), ['scripts/check.sh'], { cwd: project, encoding: 'utf8' });
+    assert.equal(unfilled.status, 1, unfilled.stdout + unfilled.stderr);
+    assert.match(unfilled.stderr, /^FAIL: unfilled placeholder: README\.md: TODO: description\.$/m);
+    assert.match(unfilled.stderr, /^FAIL: unfilled placeholder: AGENTS\.md: TODO: one-line description\.$/m);
+    fillPlaceholders(project);
     check(project);
     assert.equal(statusOf(project, source, 0).version, 'v0.1.0');
     assert.match(git(project, ['ls-files', '--stage']).stdout, /^100755 \S+ 0\t\.githooks\/pre-push\n$/);
@@ -208,6 +221,7 @@ describe('init', () => {
       }),
     });
     init(project, source, '--type', 'rust', '--type', 'node');
+    fillPlaceholders(project);
     const tools = stubs('yarn', 'cargo');
     check(project, tools.env());
     assert.deepEqual(tools.lines(), [
@@ -230,6 +244,7 @@ describe('init', () => {
     init(project, source);
     assert.match(read(project, 'CLAUDE.md'), /^<!-- >>> baseline -->\n@AGENTS\.md\n<!-- <<< baseline -->\n\n# Claude\n\nClaude line\.\n$/);
     assert.match(read(project, 'AGENTS.md'), /<!-- <<< baseline -->\n\n# Agents\n\nAgents line\.\n$/);
+    fillPlaceholders(project);
     check(project);
   });
 
