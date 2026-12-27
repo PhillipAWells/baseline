@@ -61,6 +61,11 @@ function project(files = {}) {
   return root;
 }
 
+// npm is run with the registry on the command line.
+const viewOf = (name) => [
+  'view', name, 'name', '--registry=https://registry.npmjs.org/', '--@pawells:registry=https://registry.npmjs.org/',
+];
+
 function fakeNpm(answer = () => ({ status: 0, stdout: 'x\n', stderr: '' })) {
   const calls = [];
   const npm = (args) => {
@@ -108,39 +113,19 @@ describe('verify', () => {
     assert.deepEqual(outputs, {
       version: '1.2.0',
       channel: 'release',
-      'dist-tag': 'latest',
       access: 'public',
-      latest: true,
       'dry-run': false,
       pack: true,
     });
-    assert.deepEqual(calls, [['view', '@pawells/a', 'name']]);
+    assert.deepEqual(calls, [viewOf('@pawells/a')]);
     assert.deepEqual(warnings, []);
   });
 
-  it('stamps a dev release over equal versions and uses the dev dist-tag', () => {
+  it('stamps a dev release over equal versions', () => {
     const { outputs } = passes(project(), { tag: 'v1.3.0-dev.2', dryRun: true });
     assert.equal(outputs.version, '1.3.0-dev.2');
     assert.equal(outputs.channel, 'dev');
-    assert.equal(outputs['dist-tag'], 'dev');
-    assert.equal(outputs.latest, false);
     assert.equal(outputs['dry-run'], true);
-  });
-
-  it('gives an older release the previous dist-tag, comparing numerically', () => {
-    const root = project();
-    git(root, 'tag', 'v1.10.0');
-    git(root, 'tag', 'v9.0.0-dev.1');
-    const { outputs } = passes(root);
-    assert.equal(outputs['dist-tag'], 'previous');
-    assert.equal(outputs.latest, false);
-  });
-
-  it('keeps latest when only its own and lower release tags exist', () => {
-    const root = project();
-    git(root, 'tag', 'v1.2.0');
-    git(root, 'tag', 'v1.1.9');
-    assert.equal(passes(root).outputs['dist-tag'], 'latest');
   });
 
   it('refuses a dev tag at or below a release', () => {
@@ -150,6 +135,38 @@ describe('verify', () => {
       has(check(root, { tag }).failures, /release v1\.3\.0 exists/);
     }
     passes(root, { tag: 'v1.3.1-dev.1' });
+  });
+
+  it('ignores release tags that are not on main', () => {
+    const root = project();
+    const head = git(root, 'rev-parse', 'HEAD');
+    git(root, 'commit', '--quiet', '--allow-empty', '-m', 'chore: side');
+    git(root, 'tag', 'v9.0.0');
+    passes(root, { sha: head });
+    passes(root, { sha: head, tag: 'v1.3.0-dev.1' });
+  });
+
+  it('refuses every publishConfig key but access', () => {
+    for (const key of ['registry', '@pawells:registry', 'https-proxy', 'strict-ssl', 'main']) {
+      const root = project({ 'package.json': manifest('@pawells/a', { publishConfig: { [key]: 'x' } }) });
+      has(check(root, { dryRun: true }).failures, /publishConfig\..+ is not allowed/);
+    }
+    passes(project({ 'package.json': manifest('@pawells/a', { publishConfig: { access: 'public' } }) }));
+  });
+
+  it('requires the whole repository slug in repository.url', () => {
+    for (const url of [
+      `git+https://github.com/${REPO}-fork.git`,
+      `https://github.com/${REPO}/tree/main`,
+      `https://example.invalid/github.com/${REPO}`,
+      `https://github.com.example.invalid/${REPO}`,
+    ]) {
+      const root = project({ 'package.json': manifest('@pawells/a', { repository: url }) });
+      has(check(root).failures, /repository\.url must name/);
+    }
+    for (const url of [`git@github.com:${REPO}.git`, `github.com/${REPO}`, `ssh://git@github.com/${REPO}#main`]) {
+      passes(project({ 'package.json': manifest('@pawells/a', { repository: url }) }));
+    }
   });
 
   it('checks ancestry against main for a release and dev for a dev release', () => {
@@ -190,6 +207,12 @@ describe('verify', () => {
     has(check(project(), { dryRun: true }, answer).failures, /could not check npm/);
   });
 
+  it('masks credentials in the error of npm view', () => {
+    const answer = () => ({ status: 1, stdout: '', stderr: `npm error E401 npm_${'a1'.repeat(18)} Bearer abc.def` });
+    const { failures } = check(project(), {}, answer);
+    has(failures, /could not check npm: npm error E401 \*\*\* Bearer \*\*\*$/);
+  });
+
   it('does not look up private packages', () => {
     const root = project({ '.baseline.json': config('private') });
     const { outputs, calls, notices } = passes(root, { isPrivate: true });
@@ -219,7 +242,7 @@ describe('verify', () => {
       /packages\/a\/package\.json: version 1\.0\.0, expected 1\.2\.0/,
       /packages\/a\/package\.json: publishConfig\.tag/,
       /packages\/a\/package\.json: publishConfig\.access must be public/,
-      /packages\/a\/package\.json: repository\.url must contain/,
+      /packages\/a\/package\.json: repository\.url must name/,
       /packages\/b\/package\.json: name must match/,
       /packages\/c\/package\.json: name must match/,
       /@pawells\/a is not on npm/,
@@ -227,7 +250,7 @@ describe('verify', () => {
       has(failures, pattern);
     }
     // A name that did not match never reaches a command.
-    assert.deepEqual(calls, [['view', '@pawells/a', 'name']]);
+    assert.deepEqual(calls, [viewOf('@pawells/a')]);
   });
 
   it('refuses a dependency on a private workspace package, also in a dry run', () => {
@@ -264,7 +287,7 @@ describe('verify', () => {
   });
 
   it('requires the exact case of the repository in a public package', () => {
-    has(check(project(), { repo: 'owner/name' }).failures, /repository\.url must contain github\.com\/owner\/name/);
+    has(check(project(), { repo: 'owner/name' }).failures, /repository\.url must name github\.com\/owner\/name/);
   });
 
   it('reports an invalid tag, repository and project files', () => {
@@ -429,6 +452,17 @@ describe('pack', () => {
     }
   });
 
+  it('masks credentials in the output of a failed yarn', () => {
+    const yarn = () => ({ status: 1, stdout: `npmAuthToken: hidden`, stderr: `ghp_${'b2'.repeat(18)}` });
+    assert.throws(
+      () => pack({ project: monorepo(), out: mkdtempSync(join(scratch, 'o-')) }, { yarn }),
+      (error) => {
+        assert.match(error.message, /npmAuthToken: \*\*\*\n\*\*\*$/);
+        return true;
+      },
+    );
+  });
+
   it('fails when yarn does, without writing the list', () => {
     const root = monorepo();
     const out = join(root, 'out');
@@ -485,8 +519,8 @@ describe('scripts/release.mjs', () => {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       readFileSync(output, 'utf8'),
-      'earlier=1\nversion=1.2.0\nchannel=release\ndist-tag=latest\naccess=restricted\n' +
-        'latest=true\ndry-run=true\npack=true\n',
+      'earlier=1\nversion=1.2.0\nchannel=release\naccess=restricted\n' +
+        'dry-run=true\npack=true\n',
     );
   });
 

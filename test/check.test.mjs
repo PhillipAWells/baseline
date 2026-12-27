@@ -724,8 +724,31 @@ describe('check-manifest.mjs', () => {
     );
   });
 
+  it('reports what a release would refuse to publish', () => {
+    const files = {
+      'w/package.json': {
+        ...publishable,
+        publishConfig: { registry: 'https://registry.example.invalid/', access: 'restricted' },
+        repository: 'https://github.com/owner/name-fork',
+        dependencies: { internal: 'workspace:*' },
+        devDependencies: { internal: 'workspace:*' },
+      },
+      'i/package.json': { name: 'internal', private: true },
+    };
+    assert.deepEqual(manifest({ ...rootPackage, workspaces: ['w', 'i'] }, { files }), at(
+      'w/package.json',
+      'repository',
+      'publishConfig.registry is not allowed',
+      'publishConfig.access must be public',
+      '@pawells/a: dependencies has the private workspace package internal',
+    ));
+  });
+
   it('rejects Cargo metadata that is not JSON', () => {
     assert.deepEqual(manifest(rootPackage, { cargo: '' }), at('cargo metadata', 'invalid JSON'));
+    for (const cargo of ['{}', 'null']) {
+      assert.deepEqual(manifest(rootPackage, { cargo }), at('cargo metadata', 'not the output of cargo metadata'));
+    }
   });
 
   it('fails check.node.sh on a mismatch from cargo', () => {

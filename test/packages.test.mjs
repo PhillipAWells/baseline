@@ -4,7 +4,15 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
 
-import { cargoVersions, isInside, isPublishable, readPackages, versionProblems } from '../shared/node/scripts/packages.mjs';
+import {
+  cargoVersions,
+  isInside,
+  isPublishable,
+  namesRepository,
+  publishProblems,
+  readPackages,
+  versionProblems,
+} from '../shared/node/scripts/packages.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'baseline-packages-'));
 after(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 3 }));
@@ -171,6 +179,38 @@ describe('cargoVersions', () => {
     assert.deepEqual(cargoVersions(text, root), [
       { file: 'Cargo.toml', version: '1.0.0' },
       { file: 'crates/b/Cargo.toml', version: '1.1.0' },
+    ]);
+  });
+});
+
+describe('cargoVersions with other JSON', () => {
+  it('throws for anything but cargo metadata output', () => {
+    for (const value of [null, [], {}, { packages: [] }, { workspace_members: [] }, { packages: 1, workspace_members: [] },
+      { packages: [null], workspace_members: [] }, { packages: [{ id: 'a' }], workspace_members: ['a'] }]) {
+      assert.throws(() => cargoVersions(JSON.stringify(value), scratch), /not the output of cargo metadata/);
+    }
+  });
+});
+
+describe('namesRepository', () => {
+  it('matches the whole slug on github.com', () => {
+    assert.ok(namesRepository('git+https://github.com/Owner/Name.git', 'Owner/Name'));
+    assert.ok(namesRepository('git+https://GitHub.com/Owner/Name', 'owner/name', { ignoreCase: true }));
+    assert.ok(!namesRepository('https://github.com/Owner/Name', 'owner/name'));
+    assert.ok(!namesRepository('https://github.com/owner/name-fork', 'owner/name'));
+    assert.ok(!namesRepository(undefined, 'owner/name'));
+  });
+});
+
+describe('publishProblems', () => {
+  it('leaves private packages alone and allows only access', () => {
+    const packages = [
+      { file: 'package.json', pkg: { private: true, publishConfig: { registry: 'x' } } },
+      { file: 'a/package.json', pkg: { name: '@pawells/a', publishConfig: { access: 'public' } } },
+    ];
+    assert.deepEqual(publishProblems(packages, 'public'), []);
+    assert.deepEqual(publishProblems(packages, 'private'), [
+      { file: 'a/package.json', field: 'publishConfig.access must be restricted' },
     ]);
   });
 });

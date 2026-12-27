@@ -2,27 +2,40 @@
 // Tag names, versions and package names are untrusted: each is matched against a
 // strict pattern before it reaches a command or GITHUB_OUTPUT.
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
-import { cargoVersions, isInside, isPublishable, readPackages, versionProblems } from '../../shared/node/scripts/packages.mjs';
+import {
+  cargoVersions,
+  isInside,
+  isPublishable,
+  namesRepository,
+  npmAlias,
+  publishProblems,
+  readPackages,
+  versionProblems,
+} from '../../shared/node/scripts/packages.mjs';
 import { CONFIG_FILE, parseConfig } from './config.mjs';
 import { BaselineError } from './errors.mjs';
 import { compareVersions, git as runGit } from './git.mjs';
 
 const TAG = /^v((0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*))(?:-dev\.(0|[1-9]\d*))?$/;
-const PACKAGE_NAME = /^@pawells\/[a-z0-9._-]+$/;
-const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+export const PACKAGE_NAME = /^@pawells\/[a-z0-9._-]+$/;
+export const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SHA = /^[0-9a-f]{40}$/;
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
 
-// The fields whose entries are installed with a published package.
-const INSTALLED_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependencies'];
-
-const isObject =(value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Text from a project on one log line, so that it cannot start a workflow command. */
 export const printable = (value) => String(value).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ');
+
+const SECRETS =
+  /npm_[A-Za-z0-9]{20,}|gh[opsur]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[\w-]+\.[\w-]+\.[\w-]+|(?<=_authToken=|_auth=|npmAuthToken: |Bearer )\S+/g;
+
+/** Output of another tool with the credentials in it replaced. */
+export const mask = (text) => String(text).replace(SECRETS, '***');
 
 /** `vX.Y.Z` or `vX.Y.Z-dev.N`, else null. */
 export function parseTag(name) {
@@ -52,19 +65,45 @@ function tool(name) {
 export const npm = tool('npm');
 export const yarn = tool('yarn');
 
+// The only registry: given on the command line, which wins over every other
+// source of npm settings.
+const REGISTRY = 'https://registry.npmjs.org/';
+const REGISTRY_FLAGS = [`--registry=${REGISTRY}`, `--@pawells:registry=${REGISTRY}`];
+
+/**
+ * Runs `use` with an npm that reads no project configuration: it starts in an
+ * empty project of its own, and the registry is on the command line.
+ */
+export function withNpm(run, use) {
+  const directory = mkdtempSync(join(tmpdir(), 'baseline-npm-'));
+  try {
+    writeFileSync(join(directory, 'package.json'), '{}\n');
+    return use((args) => run([...args, ...REGISTRY_FLAGS], { cwd: directory }));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 const problemText = ({ file, field }) => `${file}: ${field}`;
 
-function releaseVersions(git, project) {
-  return git(project, ['tag', '--list', 'v*'])
-    .stdout.split('\n')
+/**
+ * The `X.Y.Z` of every release tag that origin/main contains, or null when that
+ * cannot be read. A tag anywhere else decides nothing.
+ */
+export function releaseVersions(git, project) {
+  const args = ['tag', '--list', 'v*', '--merged', 'refs/remotes/origin/main'];
+  const { status, stdout } = git(project, args, { allowFailure: true });
+  if (status !== 0) return null;
+  return stdout
+    .split('\n')
     .map((name) => parseTag(name.trim()))
     .filter((tag) => tag && tag.dev === null)
     .map((tag) => tag.base);
 }
 
-const compare = (a, b) => compareVersions(`v${a}`, `v${b}`);
+export const compare = (a, b) => compareVersions(`v${a}`, `v${b}`);
 
-function readConfig(project, failures) {
+export function readConfig(project, failures) {
   const file = join(project, CONFIG_FILE);
   if (!existsSync(file)) {
     failures.push(`${CONFIG_FILE}: missing`);
@@ -96,7 +135,6 @@ function readCargo(project, file, failures) {
 
 // The names that are safe to pass to a command.
 function checkPackages(packages, { visibility, repo }, failures) {
-  const access = visibility === 'public' ? 'public' : 'restricted';
   const names = new Set();
   for (const { file, pkg } of packages) {
     if (typeof pkg.name !== 'string' || !PACKAGE_NAME.test(pkg.name)) {
@@ -106,40 +144,14 @@ function checkPackages(packages, { visibility, repo }, failures) {
     } else {
       names.add(pkg.name);
     }
-    if (pkg.publishConfig?.tag !== undefined) failures.push(`${file}: publishConfig.tag is not allowed`);
-    if (visibility === undefined) continue;
-    const set = pkg.publishConfig?.access;
-    if (set !== undefined && set !== access) failures.push(`${file}: publishConfig.access must be ${access}`);
     if (visibility === 'public') {
       const url = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url;
-      if (typeof url !== 'string' || !url.includes(`github.com/${repo}`)) {
-        failures.push(`${file}: repository.url must contain github.com/${repo}, with this case`);
+      if (!namesRepository(url, repo)) {
+        failures.push(`${file}: repository.url must name github.com/${repo}, with this case`);
       }
     }
   }
   return [...names];
-}
-
-// The match of an `npm:` range: the aliased name, if any, and the range.
-const npmAlias = (range) => /^npm:(?:((?:@[^/@]+\/)?[^/@]+)@)?(.*)$/.exec(range);
-
-// A private workspace package is never on npm, so a published package that needs
-// one cannot be installed.
-function checkPrivateDependencies(packages, failures) {
-  const hidden = new Set(
-    packages.filter(({ file, pkg }) => file !== 'package.json' && !isPublishable(pkg)).map(({ pkg }) => pkg.name),
-  );
-  for (const { file, pkg } of packages.filter(({ pkg }) => isPublishable(pkg))) {
-    for (const field of INSTALLED_FIELDS) {
-      if (!isObject(pkg[field])) continue;
-      for (const [key, range] of Object.entries(pkg[field])) {
-        const target = (typeof range === 'string' ? npmAlias(range)?.[1] : undefined) ?? key;
-        if (hidden.has(target)) {
-          failures.push(`${file}: ${pkg.name}: ${field} has the private workspace package ${target}`);
-        }
-      }
-    }
-  }
 }
 
 /**
@@ -194,7 +206,9 @@ export function verify(
 
   let releases = [];
   if (parsed) {
-    releases = releaseVersions(git, root);
+    const found = releaseVersions(git, root);
+    if (found === null) soft.push('cannot read the release tags on origin/main');
+    releases = found ?? [];
     if (channel === 'dev') {
       const released = releases.filter((version) => compare(version, parsed.base) >= 0);
       if (released.length > 0) {
@@ -206,11 +220,11 @@ export function verify(
 
   const publishable = packages.filter(({ pkg }) => isPublishable(pkg));
   const names = checkPackages(publishable, { visibility, repo }, failures);
-  checkPrivateDependencies(packages, failures);
+  failures.push(...publishProblems(packages, visibility).map(problemText));
 
   if (visibility === 'public') {
-    for (const name of names) {
-      const { status, stderr } = runNpm(['view', name, 'name']);
+    const lookups = withNpm(runNpm, (run) => names.map((name) => ({ name, ...run(['view', name, 'name']) })));
+    for (const { name, status, stderr } of lookups) {
       if (status === 0) continue;
       if (/\bE404\b/.test(stderr)) {
         soft.push(
@@ -218,7 +232,7 @@ export function verify(
             'and configure trusted publishing (baseline gate)',
         );
       } else {
-        failures.push(`${name}: could not check npm: ${stderr.trim() || `exit status ${status}`}`);
+        failures.push(`${name}: could not check npm: ${mask(stderr.trim()) || `exit status ${status}`}`);
       }
     }
   } else if (visibility === 'private' && names.length > 0) {
@@ -227,13 +241,10 @@ export function verify(
 
   let outputs = null;
   if (failures.length === 0) {
-    const latest = channel === 'release' && !releases.some((version) => compare(version, parsed.base) > 0);
     outputs = {
       version: parsed.version,
       channel,
-      'dist-tag': channel === 'dev' ? 'dev' : latest ? 'latest' : 'previous',
       access: visibility === 'public' ? 'public' : 'restricted',
-      latest,
       'dry-run': dryRun,
       pack: publishable.length > 0,
     };
@@ -241,7 +252,7 @@ export function verify(
   return { failures, warnings, notices, outputs };
 }
 
-function packagesOf(root) {
+export function packagesOf(root) {
   const { packages, problems } = readPackages(root);
   if (problems.length > 0) throw new BaselineError(problems.map(problemText).join('\n'));
   return packages;
@@ -340,7 +351,7 @@ export function pack({ project, out }, { yarn: runYarn = yarn } = {}) {
     const path = join(directory, tarball);
     const { status, stdout, stderr } = runYarn(['pack', '--out', path], { cwd: directories[index] });
     if (status !== 0 || !existsSync(path)) {
-      throw new BaselineError(`yarn pack failed for ${name}: ${`${stdout}\n${stderr}`.trim()}`);
+      throw new BaselineError(`yarn pack failed for ${name}: ${mask(`${stdout}\n${stderr}`.trim())}`);
     }
     return { file: tarball, name, version };
   });
@@ -348,7 +359,7 @@ export function pack({ project, out }, { yarn: runYarn = yarn } = {}) {
   return list;
 }
 
-function required(values, ...names) {
+export function required(values, ...names) {
   for (const name of names) {
     if (values[name] === undefined) throw new BaselineError(`--${name} is required`, 2);
   }

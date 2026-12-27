@@ -5,7 +5,14 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { cargoVersions, isPublishable, readPackages, versionProblems } from './packages.mjs';
+import {
+  cargoVersions,
+  isPublishable,
+  namesRepository,
+  publishProblems,
+  readPackages,
+  versionProblems,
+} from './packages.mjs';
 
 const FUNDING = 'https://github.com/sponsors/PhillipAWells';
 const SCOPE = '@pawells/';
@@ -43,10 +50,9 @@ function readCargoVersions() {
   try {
     return cargoVersions(metadata, root);
   } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
+    fail('cargo metadata', error instanceof SyntaxError ? 'invalid JSON' : error.message);
+    return [];
   }
-  fail('cargo metadata', 'invalid JSON');
-  return [];
 }
 
 function checkLicenseAndFunding(file, pkg, config) {
@@ -59,8 +65,7 @@ function checkPublishable(file, pkg, config) {
   if (typeof pkg.name !== 'string' || !pkg.name.startsWith(SCOPE)) fail(file, 'name');
   checkLicenseAndFunding(file, pkg, config);
   const url = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url;
-  const expected = `github.com/${config.repo}`.toLowerCase();
-  if (typeof url !== 'string' || !url.toLowerCase().includes(expected)) fail(file, 'repository');
+  if (!namesRepository(url, String(config.repo), { ignoreCase: true })) fail(file, 'repository');
 }
 
 function checkRoot(pkg, config) {
@@ -87,6 +92,7 @@ function check() {
 
   checkRoot(first.pkg, config);
   for (const { file, pkg } of workspaces) checkPublishable(file, pkg, config);
+  for (const { file, field } of publishProblems(packages, config.visibility)) fail(file, field);
   for (const { file, field } of versionProblems(packages, readCargoVersions())) fail(file, field);
 }
 

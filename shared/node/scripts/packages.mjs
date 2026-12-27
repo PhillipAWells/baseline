@@ -117,9 +117,64 @@ export function isPublishable(pkg) {
   return pkg.private !== true;
 }
 
+// The fields whose entries are installed with a published package.
+const INSTALLED_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependencies'];
+
+/** The match of an `npm:` range: the aliased name, if any, and the range. */
+export const npmAlias = (range) => /^npm:(?:((?:@[^/@]+\/)?[^/@]+)@)?(.*)$/.exec(range);
+
+/** Whether `url` is a URL of the GitHub repository `repo` (owner/name), and of nothing else. */
+export function namesRepository(url, repo, { ignoreCase = false } = {}) {
+  if (typeof url !== 'string') return false;
+  const match = /^(?:git\+)?(?:(?:https?|ssh|git):\/\/)?(?:[^/@]+@)?github\.com[/:]([^/#?]+\/[^/#?]+?)(?:\.git)?\/?(?:#.*)?$/i.exec(url);
+  if (!match) return false;
+  return ignoreCase ? match[1].toLowerCase() === repo.toLowerCase() : match[1] === repo;
+}
+
+/**
+ * What publishable packages may not contain: a `publishConfig` key other than
+ * `access`, which npm would apply as its own setting, an access that does not
+ * match `visibility`, and a dependency on a private workspace package.
+ */
+export function publishProblems(packages, visibility) {
+  const problems = [];
+  const access = visibility === 'public' ? 'public' : visibility === 'private' ? 'restricted' : undefined;
+  const hidden = new Set(
+    packages.filter(({ file, pkg }) => file !== 'package.json' && !isPublishable(pkg)).map(({ pkg }) => pkg.name),
+  );
+  for (const { file, pkg } of packages.filter(({ pkg }) => isPublishable(pkg))) {
+    const config = pkg.publishConfig;
+    if (config !== undefined && !isObject(config)) {
+      problems.push({ file, field: 'publishConfig must be an object' });
+    } else {
+      for (const [key, value] of Object.entries(config ?? {})) {
+        if (key !== 'access') problems.push({ file, field: `publishConfig.${key} is not allowed` });
+        else if (access !== undefined && value !== access) {
+          problems.push({ file, field: `publishConfig.access must be ${access}` });
+        }
+      }
+    }
+    for (const field of INSTALLED_FIELDS) {
+      if (!isObject(pkg[field])) continue;
+      for (const [key, range] of Object.entries(pkg[field])) {
+        const target = (typeof range === 'string' ? npmAlias(range)?.[1] : undefined) ?? key;
+        if (hidden.has(target)) {
+          problems.push({ file, field: `${pkg.name}: ${field} has the private workspace package ${target}` });
+        }
+      }
+    }
+  }
+  return problems;
+}
+
 /** The workspace members in `cargo metadata --no-deps --format-version 1` output. */
 export function cargoVersions(metadataText, root) {
   const metadata = JSON.parse(metadataText);
+  const isMember = (value) =>
+    isObject(value) && typeof value.manifest_path === 'string' && typeof value.version === 'string';
+  if (!Array.isArray(metadata?.workspace_members) || !metadata.packages?.every?.(isMember)) {
+    throw new Error('not the output of cargo metadata');
+  }
   const members = new Set(metadata.workspace_members);
   return metadata.packages
     .filter((member) => members.has(member.id))
