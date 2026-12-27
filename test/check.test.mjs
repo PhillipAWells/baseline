@@ -11,6 +11,7 @@ const SOURCES = {
   'scripts/check.sh': 'shared/common/scripts/check.sh',
   'scripts/check.node.sh': 'shared/node/scripts/check.node.sh',
   'scripts/check-manifest.mjs': 'shared/node/scripts/check-manifest.mjs',
+  'scripts/packages.mjs': 'shared/node/scripts/packages.mjs',
   'scripts/check.rust.sh': 'shared/rust/scripts/check.rust.sh',
 };
 
@@ -21,7 +22,7 @@ after(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 3 }));
 const gitConfig = join(scratch, 'gitconfig');
 writeFileSync(gitConfig, '');
 const baseEnv = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(GIT_|CARGO_FEATURES$)/i.test(key))),
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(GIT_|CARGO_FEATURES$|BASELINE_CHECK_ONLY$)/i.test(key))),
   GIT_CONFIG_GLOBAL: gitConfig,
   GIT_CONFIG_NOSYSTEM: '1',
   GIT_AUTHOR_NAME: 'Test',
@@ -123,6 +124,43 @@ describe('check.sh: required files', () => {
     const root = project();
     for (const path of ['README.md', 'AGENTS.md', 'CHANGELOG.md', 'LICENSE']) rmSync(join(root, path));
     failsWith(root, ...['README.md', 'AGENTS.md', 'CHANGELOG.md', 'LICENSE'].map((f) => `missing required file: ${f}`));
+  });
+});
+
+describe('check.sh: seed placeholders', () => {
+  const placeholder = (path, line) => `unfilled placeholder: ${path}: ${line}`;
+  const seeds = {
+    'README.public.md': 'README.md',
+    'README.private.md': 'README.md',
+    'AGENTS.seed.md': 'AGENTS.md',
+  };
+
+  for (const [seed, path] of Object.entries(seeds)) {
+    it(`rejects every TODO line of ${seed}`, () => {
+      const content = readFileSync(join(repo, 'shared/seed', seed), 'utf8')
+        .replaceAll('\r', '')
+        .replaceAll('@@name@@', 'demo');
+      const lines = content.split('\n').filter((line) => line.includes('TODO:'));
+      assert.ok(lines.length > 0, seed);
+      const root = project();
+      write(root, path, content);
+      failsWith(root, ...lines.map((line) => placeholder(path, line)));
+    });
+  }
+
+  it('reports a CRLF placeholder without the CR', () => {
+    const root = project();
+    write(root, 'README.md', 'TODO: usage.\r\n');
+    failsWith(root, placeholder('README.md', 'TODO: usage.'), 'CRLF line endings: README.md');
+  });
+
+  it('accepts other TODO text', () => {
+    const root = project();
+    const content = ['TODO: add examples.', '- TODO: usage.', 'See TODO: description.', 'TODO: usage', ''].join('\n');
+    write(root, 'README.md', content);
+    write(root, 'AGENTS.md', content);
+    write(root, 'CHANGELOG.md', 'TODO: usage.\n');
+    passes(root);
   });
 });
 
@@ -341,6 +379,18 @@ describe('check.sh: all files', () => {
     failsWith(root, 'CRLF line endings: a b=c.txt');
   });
 
+  it('explains CRLF in yarn.lock', () => {
+    const hint = '(Yarn on Windows writes a new lockfile with CRLF; convert it to LF once)';
+    const root = project();
+    for (const path of ['yarn.lock', 'sub/yarn.lock', 'not-yarn.lock']) write(root, path, 'a\r\n');
+    failsWith(
+      root,
+      `CRLF line endings: yarn.lock ${hint}`,
+      `CRLF line endings: sub/yarn.lock ${hint}`,
+      'CRLF line endings: not-yarn.lock',
+    );
+  });
+
   it('parses *.sh files and files with an sh shebang', () => {
     const root = project();
     write(root, 'notes.txt', 'if then\n');
@@ -386,6 +436,28 @@ describe('check.sh: type and project checks', () => {
     assert.deepEqual(log.lines(), ['node', 'rust']);
   });
 
+  it('runs only the Node checks with BASELINE_CHECK_ONLY=node', () => {
+    const { root, log } = withTypes();
+    passes(root, { env: { STUB_LOG: log.log, BASELINE_CHECK_ONLY: 'node' } });
+    assert.deepEqual(log.lines(), ['node']);
+  });
+
+  it('runs all of them with an empty BASELINE_CHECK_ONLY', () => {
+    const { root, log } = withTypes();
+    passes(root, { env: { STUB_LOG: log.log, BASELINE_CHECK_ONLY: '' } });
+    assert.deepEqual(log.lines(), ['node', 'rust', 'project']);
+  });
+
+  it('rejects any other BASELINE_CHECK_ONLY value', () => {
+    for (const value of ['rust', 'node rust']) {
+      const { root, log } = withTypes();
+      const result = run(root, 'scripts/check.sh', { env: { STUB_LOG: log.log, BASELINE_CHECK_ONLY: value } });
+      assert.equal(result.status, 1, result.stderr);
+      assert.deepEqual(result.fails, [`FAIL: unsupported BASELINE_CHECK_ONLY: ${value}`]);
+      assert.deepEqual(log.lines(), []);
+    }
+  });
+
   it('runs none of them when an earlier step failed', () => {
     const { root, log } = withTypes();
     rmSync(join(root, 'LICENSE'));
@@ -428,6 +500,57 @@ describe('check.node.sh', () => {
       assert.deepEqual(lines, commands.slice(0, index + 1));
     });
   }
+});
+
+describe('check.node.sh with a Cargo.toml', () => {
+  const metadata = 'cargo metadata --no-deps --format-version 1';
+  const manifestCheck = 'node scripts/check-manifest.mjs --cargo-metadata';
+  const output = '{"workspace_members":[],"packages":[]}';
+
+  function cargoRun({ fail = '', env = {} } = {}) {
+    const root = project({ scripts: ['scripts/check.node.sh'], git: false });
+    write(root, 'Cargo.toml', '[workspace]\n');
+    const tools = stubs('node', 'yarn', 'cargo');
+    const input = `${tools.log}.stdin`;
+    // cargo prints before it fails; node keeps what it reads.
+    write(tools.dir, 'cargo', `#!/bin/sh\nprintf '%s\\n' "cargo $*" >>"$STUB_LOG"\nprintf '%s\\n' '${output}'\n[ "\${STUB_FAIL:-}" != cargo ] || exit 7\n`);
+    write(tools.dir, 'node', `#!/bin/sh\nline="node $*"\nprintf '%s\\n' "$line" >>"$STUB_LOG"\ncat >'${input}'\n[ "$line" != "\${STUB_FAIL:-}" ] || exit 7\n`);
+    const result = run(root, 'scripts/check.node.sh', {
+      stubs: tools.dir,
+      cwd: scratch,
+      env: { STUB_LOG: tools.log, STUB_FAIL: fail, ...env },
+    });
+    return { result, lines: tools.lines(), input: existsSync(input) ? readFileSync(input, 'utf8') : null };
+  }
+
+  it('pipes cargo metadata to the manifest check', () => {
+    const { result, lines, input } = cargoRun();
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(lines.slice(0, 3), [metadata, manifestCheck, 'yarn install --immutable']);
+    assert.equal(lines.length, 7);
+    assert.equal(input, `${output}\n`);
+  });
+
+  it('does not call cargo with BASELINE_CHECK_ONLY=node', () => {
+    // cargo would fail if it were called.
+    const { result, lines } = cargoRun({ fail: 'cargo', env: { BASELINE_CHECK_ONLY: 'node' } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(lines.slice(0, 2), ['node scripts/check-manifest.mjs', 'yarn install --immutable']);
+    assert.equal(lines.length, 6);
+    assert.ok(!lines.some((line) => line.startsWith('cargo ')));
+  });
+
+  it('fails when cargo fails, even with output', () => {
+    const { result, lines } = cargoRun({ fail: 'cargo' });
+    assert.equal(result.status, 7, result.stderr);
+    assert.deepEqual(lines, [metadata]);
+  });
+
+  it('stops when the manifest check fails', () => {
+    const { result, lines } = cargoRun({ fail: manifestCheck });
+    assert.equal(result.status, 7, result.stderr);
+    assert.deepEqual(lines, [metadata, manifestCheck]);
+  });
 });
 
 describe('check.rust.sh', () => {
@@ -475,21 +598,25 @@ describe('check-manifest.mjs', () => {
   const rootPackage = { private: true, license: 'MIT', funding, packageManager: 'yarn@4.5.0', scripts };
   const publishable = {
     name: '@pawells/a',
+    version: '1.2.3',
     license: 'MIT',
     funding,
     repository: { type: 'git', url: 'git+https://GitHub.com/Owner/Name.git' },
   };
 
-  function manifest(pkg, { visibility = 'public', files = {} } = {}) {
-    const root = project({ scripts: ['scripts/check-manifest.mjs'], git: false });
+  function manifest(pkg, { visibility = 'public', files = {}, cargo } = {}) {
+    const root = project({ scripts: ['scripts/check-manifest.mjs', 'scripts/packages.mjs'], git: false });
     write(root, '.baseline.json', JSON.stringify({ repo: 'owner/name', types: ['node'], visibility }));
     if (pkg !== undefined) write(root, 'package.json', typeof pkg === 'string' ? pkg : JSON.stringify(pkg));
     for (const [path, content] of Object.entries(files)) {
       write(root, path, typeof content === 'string' ? content : JSON.stringify(content));
     }
-    const result = spawnSync(process.execPath, [join(root, 'scripts/check-manifest.mjs')], {
+    const args = [join(root, 'scripts/check-manifest.mjs')];
+    if (cargo !== undefined) args.push('--cargo-metadata');
+    const result = spawnSync(process.execPath, args, {
       cwd: scratch,
       encoding: 'utf8',
+      input: typeof cargo === 'function' ? cargo(root) : cargo,
     });
     const fails = result.stderr.split('\n').filter(Boolean);
     assert.equal(result.status, fails.length > 0 ? 1 : 0, result.stderr);
@@ -528,7 +655,7 @@ describe('check-manifest.mjs', () => {
   });
 
   it('reports each publishable field', () => {
-    const pkg = { ...rootPackage, private: false, name: 'a', repository: 'https://github.com/other/repo' };
+    const pkg = { ...rootPackage, private: false, version: '1.0.0', name: 'a', repository: 'https://github.com/other/repo' };
     assert.deepEqual(manifest(pkg), at('package.json', 'name', 'repository'));
   });
 
@@ -543,6 +670,7 @@ describe('check-manifest.mjs', () => {
     const expected = [
       ...at('packages/c/package.json', 'name', 'license', 'funding', 'repository'),
       ...at('tools/cli/package.json', 'funding'),
+      ...at('packages/c/package.json', 'version'),
     ];
     const workspaces = ['packages/*', './tools/cli/', 'missing/*'];
     assert.deepEqual(manifest({ ...rootPackage, workspaces }, { files }), expected);
@@ -557,6 +685,88 @@ describe('check-manifest.mjs', () => {
       );
     }
     assert.deepEqual(manifest({ ...rootPackage, workspaces: 'packages/*' }), at('package.json', 'workspaces'));
+  });
+
+  // `cargo metadata` output for members given as [directory, version].
+  const metadata = (...members) => (root) =>
+    JSON.stringify({
+      workspace_members: members.map(([dir]) => dir),
+      packages: members.map(([dir, version]) => ({ id: dir, version, manifest_path: join(root, dir, 'Cargo.toml') })),
+    });
+
+  it('requires one version across packages', () => {
+    const files = {
+      'packages/a/package.json': publishable,
+      'packages/b/package.json': { ...publishable, version: '1.2.4' },
+      'packages/c/package.json': { private: true, version: '9.9.9' },
+    };
+    const workspaces = ['packages/*'];
+    assert.deepEqual(
+      manifest({ ...rootPackage, workspaces }, { files }),
+      at('packages/b/package.json', 'version 1.2.4, expected 1.2.3'),
+    );
+    assert.deepEqual(
+      manifest({ ...rootPackage, workspaces, version: '1.2.4' }, { files }),
+      at('packages/a/package.json', 'version 1.2.3, expected 1.2.4'),
+    );
+  });
+
+  it('compares Cargo members with --cargo-metadata', () => {
+    const pkg = { ...rootPackage, version: '1.2.3' };
+    assert.deepEqual(manifest(pkg, { cargo: metadata(['crates/a', '1.2.3']) }), []);
+    assert.deepEqual(
+      manifest(pkg, { cargo: metadata(['crates/a', '1.2.3'], ['crates/b', '2.0.0']) }),
+      at('crates/b/Cargo.toml', 'version 2.0.0, expected 1.2.3'),
+    );
+    assert.deepEqual(
+      manifest(rootPackage, { cargo: metadata(['a', '1.0.0'], ['b', '1.0.1']) }),
+      at('b/Cargo.toml', 'version 1.0.1, expected 1.0.0'),
+    );
+  });
+
+  it('reports what a release would refuse to publish', () => {
+    const files = {
+      'w/package.json': {
+        ...publishable,
+        publishConfig: { registry: 'https://registry.example.invalid/', access: 'restricted' },
+        repository: 'https://github.com/owner/name-fork',
+        dependencies: { internal: 'workspace:*' },
+        devDependencies: { internal: 'workspace:*' },
+      },
+      'i/package.json': { name: 'internal', private: true },
+    };
+    assert.deepEqual(manifest({ ...rootPackage, workspaces: ['w', 'i'] }, { files }), at(
+      'w/package.json',
+      'repository',
+      'publishConfig.registry is not allowed',
+      'publishConfig.access must be public',
+      '@pawells/a: dependencies has the private workspace package internal',
+    ));
+  });
+
+  it('rejects Cargo metadata that is not JSON', () => {
+    assert.deepEqual(manifest(rootPackage, { cargo: '' }), at('cargo metadata', 'invalid JSON'));
+    for (const cargo of ['{}', 'null']) {
+      assert.deepEqual(manifest(rootPackage, { cargo }), at('cargo metadata', 'not the output of cargo metadata'));
+    }
+  });
+
+  it('fails check.node.sh on a mismatch from cargo', () => {
+    const root = project({
+      scripts: ['scripts/check.node.sh', 'scripts/check-manifest.mjs', 'scripts/packages.mjs'],
+      git: false,
+    });
+    write(root, '.baseline.json', JSON.stringify({ repo: 'owner/name', types: ['node', 'rust'], visibility: 'public' }));
+    write(root, 'package.json', JSON.stringify({ ...rootPackage, version: '1.2.3' }));
+    write(root, 'Cargo.toml', '[workspace]\n');
+    const tools = stubs('yarn', 'cargo');
+    const member = { id: 'a', version: '2.0.0', manifest_path: join(root, 'Cargo.toml') };
+    write(tools.dir, 'metadata.json', JSON.stringify({ workspace_members: ['a'], packages: [member] }));
+    write(tools.dir, 'cargo', '#!/bin/sh\ncat "$(dirname "$0")/metadata.json"\n');
+    const result = run(root, 'scripts/check.node.sh', { stubs: tools.dir, cwd: scratch, env: { STUB_LOG: tools.log } });
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(result.fails, ['FAIL: Cargo.toml: version 2.0.0, expected 1.2.3']);
+    assert.deepEqual(tools.lines(), []);
   });
 
   it('reports missing or invalid files', () => {

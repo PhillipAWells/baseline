@@ -57,6 +57,22 @@ jobs:
       rust: true
       working-directory: test/fixtures/rust-app
 
+  # Not on pull requests, so that no pull request run gets write permissions. It
+  # publishes nothing: dry-run is set, CI runs on no tag, and the fixture's package
+  # does not exist on npm and so has no trusted publisher.
+  release-dry-run:
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: write
+      id-token: write
+    uses: ./.github/workflows/project-release.yml
+    with:
+      tag: v99.0.0-dev.1
+      dry-run: true
+      node: true
+      rust: true
+      working-directory: test/fixtures/release-app
+
   maintenance-dry-run:
     uses: ./.github/workflows/baseline-maintenance.yml
     with:

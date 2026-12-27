@@ -48,3 +48,23 @@ test('CONVENTIONS.md points to AGENTS.md and repeats no core rule', () => {
     .filter((line) => conventions.includes(line.slice(2)));
   assert.deepEqual(repeated, []);
 });
+
+test('the first-commit exception is in the block and its how-to only in CONVENTIONS.md', () => {
+  assert.match(read(COMMON), /except the first commit of a new repository/);
+  assert.match(read('shared/common/docs/CONVENTIONS.md'), /^## First commit$/m);
+  assert.doesNotMatch(block, /Create `dev` from `main`/);
+});
+
+test('CONVENTIONS.md covers the release procedure, toolchain file and release badge', () => {
+  const conventions = read('shared/common/docs/CONVENTIONS.md');
+  for (const text of [
+    'cargo update --workspace',
+    'git cliff --tag vX.Y.Z -o CHANGELOG.md',
+    'node scripts/baseline.mjs gate <project-path>',
+    'gh workflow run release.yml --ref dev -f tag=vX.Y.Z-dev.N',
+    'rust-toolchain.toml',
+    '?event=push',
+  ]) {
+    assert.ok(conventions.includes(text), text);
+  }
+});

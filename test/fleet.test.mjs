@@ -88,7 +88,7 @@ function adopted({ files = {}, dev = true, args = [] } = {}) {
 }
 
 /**
- * A fake `gh` whose repositories are local ones: `{ path, workflow, hasIssues, clone, api }`.
+ * A fake `gh` whose repositories are local ones: `{ path, workflow, hasIssues, clone, api, origin }`.
  * `workflow` is the state of the maintenance workflow, or null without one.
  */
 function fakeGh(repositories) {
@@ -104,6 +104,7 @@ function fakeGh(repositories) {
     if (repository.clone) return fail(repository.clone);
     const url = pathToFileURL(repository.path).href;
     const result = git(scratch, ['clone', ...flags, url, directory], { allowFailure: true });
+    if (repository.origin) git(directory, ['remote', 'set-url', 'origin', repository.origin]);
     return { ...result };
   }
 
@@ -209,6 +210,15 @@ describe('survey', () => {
       'Cargo.toml: lib (me/lib) v1.0.0, latest v1.1.0',
       'modified: .editorconfig',
       'setting differs: repository.has_issues',
+    ]);
+  });
+
+  test('names both repositories of a renamed one', () => {
+    const origin = 'https://s3cr3t@github.com/me/new.git';
+    const [entry] = inspectAll(fakeGh({ 'me/new': { path: adopted(), origin } }));
+    assert.deepEqual(entry.states, ['renamed']);
+    assert.deepEqual(entry.details, [
+      'renamed: .baseline.json has me/demo, origin is me/new; run sync --repo me/new',
     ]);
   });
 

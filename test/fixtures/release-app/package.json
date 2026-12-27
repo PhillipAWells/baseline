@@ -1,0 +1,13 @@
+{
+  "name": "release-app",
+  "version": "99.0.0",
+  "private": true,
+  "license": "MIT",
+  "packageManager": "yarn@4.19.0",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "node --version"
+  }
+}

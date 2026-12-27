@@ -1,19 +1,21 @@
 // `sync`: applies a release to an adopted project and commits it on a work branch.
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { CONFIG_FILE, parseConfig } from './config.mjs';
+import { CONFIG_FILE, parseConfig, serializeConfig } from './config.mjs';
 import { BaselineError } from './errors.mjs';
 import { findShell, git } from './git.mjs';
 import { applyPlan, planRelease, requireRoot, resolveRelease } from './init.mjs';
 import { LOCK_FILE, parseLock } from './lock.mjs';
-import { evaluate, openSource, projectPath, readerFor } from './status.mjs';
+import { evaluate, findRename, openSource, projectPath, readerFor, renamedLine } from './status.mjs';
 
 export const options = {
   to: { type: 'string' },
   force: { type: 'boolean' },
   'in-place': { type: 'boolean' },
   'worktree-root': { type: 'string' },
+  repo: { type: 'string' },
+  'no-commit': { type: 'boolean' },
 };
 
 const succeeds = (cwd, args) => git(cwd, args, { allowFailure: true }).status === 0;
@@ -85,28 +87,42 @@ function currentTree(project) {
   return { path: project, branch, remove: null };
 }
 
-// Plans the release in `tree`; null when the tree is already current.
-function plan(tree, release, force) {
+// The rules of section 5 for `repo`, applied before anything is created.
+function checkRepo(repo) {
+  parseConfig(JSON.stringify({ repo, types: [], visibility: 'public' }));
+}
+
+// Plans the release in `tree`; null when the tree is already current. `config` is set when
+// `repo` changes it.
+function plan(tree, release, { repo, force }) {
   requireAdopted(tree);
   const read = readerFor(tree);
-  const config = parseConfig(read(CONFIG_FILE));
+  const current = parseConfig(read(CONFIG_FILE));
+  const renamed = repo === undefined ? findRename(tree, current.repo) : null;
+  if (renamed) console.log(renamedLine(renamed));
+  const config = repo === undefined ? current : { ...current, repo };
+  const changed = config.repo !== current.repo;
   const lock = parseLock(read(LOCK_FILE));
   const { source, version } = release;
-  if (lock.version === version) {
+  if (!changed && lock.version === version) {
     const { states } = evaluate({ project: tree, source, latest: version });
     if (states.length === 0) return null;
   }
-  return planRelease({ project: tree, release, config, lock, force });
+  const planned = planRelease({ project: tree, release, config, lock, force });
+  return { ...planned, config: changed ? config : null };
 }
 
-function stage(tree, { actions }) {
+function stage(tree, { actions, config }) {
   const written = actions.filter((action) => action.op !== 'delete').map((action) => action.path);
   const deleted = actions.filter((action) => action.op === 'delete').map((action) => action.path);
-  git(tree, ['add', '--', LOCK_FILE, ...written]);
+  const configured = config ? [CONFIG_FILE] : [];
+  git(tree, ['add', '--', LOCK_FILE, ...configured, ...written]);
   if (deleted.length > 0) {
     git(tree, ['rm', '--cached', '--quiet', '--ignore-unmatch', '--', ...deleted]);
   }
 }
+
+const message = (version) => `chore(baseline): sync ${version}`;
 
 function commit(tree, version) {
   const check = spawnSync(findShell(), ['scripts/check.sh'], {
@@ -118,13 +134,14 @@ function commit(tree, version) {
     throw new BaselineError(`scripts/check.sh failed; the changes are left uncommitted in ${tree}`);
   }
   try {
-    git(tree, ['commit', '--quiet', '-m', `chore(baseline): sync ${version}`]);
+    git(tree, ['commit', '--quiet', '-m', message(version)]);
   } catch (error) {
     throw new BaselineError(`${error.message}\nthe changes are left uncommitted in ${tree}`);
   }
 }
 
-function printNextSteps(project, { path, branch, remove }) {
+// The commands that merge the branch into dev and remove it and its worktree.
+function mergeCommands(project, { path, branch, remove }) {
   const trees = worktrees(project);
   const dev = trees.find((tree) => tree.branch === 'refs/heads/dev');
   const main = trees[0].path;
@@ -133,7 +150,26 @@ function printNextSteps(project, { path, branch, remove }) {
   commands.push(`${at} merge --no-ff ${branch}`);
   if (remove) commands.push(`git -C "${main}" worktree remove "${path}"`);
   commands.push(`${at} branch -d ${branch}`);
-  console.log(`\nCommitted on ${branch}. To finish:\n${commands.join('\n')}`);
+  return commands;
+}
+
+function printNextSteps(project, tree) {
+  const commands = mergeCommands(project, tree);
+  console.log(`\nCommitted on ${tree.branch}. To finish:\n${commands.join('\n')}`);
+}
+
+function printUncommittedSteps(project, tree, version) {
+  const { path, branch } = tree;
+  const commands = [
+    `cd "${path}"`,
+    'sh scripts/check.sh',
+    `git -C "${path}" commit -m "${message(version)}"`,
+    ...mergeCommands(project, tree),
+  ];
+  console.log(`
+Staged on ${branch}, not committed, in ${path}
+Make your edits there and stage them by name. To finish:
+${commands.join('\n')}`);
 }
 
 export async function run(positionals, values) {
@@ -144,6 +180,7 @@ export async function run(positionals, values) {
   if (inPlace && values['worktree-root'] !== undefined) {
     throw new BaselineError('--worktree-root cannot be used with --in-place', 2);
   }
+  if (values.repo !== undefined) checkRepo(values.repo);
   const release = resolveRelease(openSource(values), values.to);
   const { version } = release;
   const tree = inPlace ? currentTree(project) : createWorktree(project, version, values);
@@ -155,7 +192,7 @@ export async function run(positionals, values) {
 
   let planned;
   try {
-    planned = plan(tree.path, release, values.force);
+    planned = plan(tree.path, release, values);
   } catch (error) {
     // Nothing was written yet.
     tree.remove?.();
@@ -163,9 +200,17 @@ export async function run(positionals, values) {
   }
   if (planned === null) return current();
 
+  if (planned.config) {
+    writeFileSync(join(tree.path, CONFIG_FILE), serializeConfig(planned.config));
+    console.log(`update: ${CONFIG_FILE}`);
+  }
   applyPlan(tree.path, planned);
   stage(tree.path, planned);
   if (succeeds(tree.path, ['diff', '--cached', '--quiet'])) return current();
+  if (values['no-commit']) {
+    printUncommittedSteps(project, tree, version);
+    return 0;
+  }
   commit(tree.path, version);
   printNextSteps(project, tree);
   return 0;

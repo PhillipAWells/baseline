@@ -1,0 +1,4 @@
+# Keeps the fixture out of any enclosing workspace.
+[workspace]
+members = ["crates/demo"]
+resolver = "3"

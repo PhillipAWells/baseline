@@ -311,6 +311,26 @@ describe('applySettings', () => {
     assert.equal(item.reason, 'the change did not take effect');
   });
 
+  test('reports previous values, and the differing fields of rulesets', () => {
+    const fake = github({ rulesets: [{ ...BRANCH_RULESET, enforcement: 'disabled' }] });
+    const tagKey = `rulesets.${TAG_RULESET.name}`;
+    const checked = byKey(check(fake));
+    assert.deepEqual(checked[branchKey].fields, ['enforcement']);
+    assert.deepEqual(checked[tagKey].fields, ['target', 'enforcement', 'bypass_actors', 'conditions', 'rules']);
+    assert.ok(Object.values(checked).every((item) => !('previous' in item)));
+    assert.ok(!('fields' in checked.sponsorships));
+
+    const applied = apply(fake);
+    assert.ok(applied.every((item) => 'previous' in item));
+    const items = byKey(applied);
+    assert.equal(items['repository.allow_squash_merge'].previous, true);
+    assert.equal(items['branches.main'].previous, true);
+    assert.equal(items[branchKey].previous.enforcement, 'disabled');
+    assert.deepEqual(items[branchKey].fields, ['enforcement']);
+    assert.equal(items[tagKey].previous, null);
+    assert.ok(apply(fake).every((item) => !('fields' in item)));
+  });
+
   test('keeps enabled and allowed_actions when requiring SHA pinning', () => {
     const fake = github();
     const wanted = { actions: { sha_pinning_required: true } };
@@ -363,9 +383,49 @@ describe('run', () => {
     assert.equal(first.code, 4);
     assert.ok(first.lines.includes('differs: repository.default_branch: expected main, actual dev'));
     assert.equal((await invoke(t, fake, { apply: true })).code, 0);
-    assert.deepEqual(await invoke(t, fake, {}), { code: 0, lines: [] });
+    assert.deepEqual(await invoke(t, fake, {}), { code: 0, lines: ['all settings match: o/n'] });
     const refused = github({ refuse: () => 'no' });
     assert.equal((await invoke(t, refused, { apply: true })).code, 1);
+  });
+
+  test('prints old and new values, and missing rulesets', async (t) => {
+    const fake = github();
+    const first = await invoke(t, fake, {});
+    assert.ok(first.lines.includes(`differs: ${branchKey}: does not exist`));
+    assert.ok(!first.lines.some((line) => line.startsWith('all settings match')));
+    const { lines } = await invoke(t, fake, { apply: true });
+    assert.ok(lines.includes('applied: repository.allow_squash_merge: true -> false'));
+    assert.ok(lines.includes('applied: sponsorships: false -> true'));
+    assert.ok(lines.includes(`applied: ${branchKey}: does not exist -> created`));
+    assert.ok(!lines.some((line) => line.startsWith('all settings match')));
+  });
+
+  test('prints one part per differing ruleset field', async (t) => {
+    const changed = { ...BRANCH_RULESET, enforcement: 'disabled', rules: [{ type: 'deletion' }] };
+    const fake = github({ rulesets: [changed, TAG_RULESET] });
+    const rules = '[{"type":"deletion"},{"type":"non_fast_forward"}]';
+    const first = await invoke(t, fake, {});
+    assert.ok(
+      first.lines.includes(
+        `differs: ${branchKey}: enforcement: expected active, actual disabled; ` +
+          `rules: expected ${rules}, actual [{"type":"deletion"}]`,
+      ),
+    );
+    const { lines } = await invoke(t, fake, { apply: true });
+    assert.ok(
+      lines.includes(
+        `applied: ${branchKey}: enforcement: disabled -> active; rules: [{"type":"deletion"}] -> ${rules}`,
+      ),
+    );
+  });
+
+  test('prints the match line after advice lines', async (t) => {
+    const fake = github({ info: { topics: [] } });
+    await invoke(t, fake, { apply: true });
+    assert.deepEqual(await invoke(t, fake, {}), {
+      code: 0,
+      lines: ['advice: topics: empty; set it by hand', 'all settings match: o/n'],
+    });
   });
 
   test('prints JSON', async (t) => {
