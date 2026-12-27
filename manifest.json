@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "files": [
+    { "dest": "AGENTS.md", "category": "seed", "source": "shared/seed/AGENTS.seed.md" },
+    { "dest": "AGENTS.md", "category": "block", "source": "shared/common/agents/rules.md" },
+    { "dest": "AGENTS.md", "category": "block", "source": "shared/node/agents/rules.md", "type": "node" },
+    { "dest": "AGENTS.md", "category": "block", "source": "shared/rust/agents/rules.md", "type": "rust" },
+    { "dest": "CLAUDE.md", "category": "seed", "source": "shared/seed/CLAUDE.seed.md" },
+    { "dest": "CLAUDE.md", "category": "block", "source": "shared/common/agents/import.md" },
+    { "dest": "GEMINI.md", "category": "block", "source": "shared/common/agents/import.md" },
+    { "dest": "docs/CONVENTIONS.md", "category": "verbatim", "source": "shared/common/docs/CONVENTIONS.md" },
+    { "dest": ".editorconfig", "category": "verbatim", "source": "shared/common/editorconfig" },
+    { "dest": ".gitattributes", "category": "block", "source": "shared/common/gitattributes" },
+    { "dest": ".gitignore", "category": "block", "source": "shared/common/gitignore" },
+    { "dest": ".gitignore", "category": "block", "source": "shared/node/gitignore", "type": "node" },
+    { "dest": ".gitignore", "category": "block", "source": "shared/rust/gitignore", "type": "rust" },
+    { "dest": ".github/FUNDING.yml", "category": "verbatim", "source": "shared/common/.github/FUNDING.yml" },
+    { "dest": ".githooks/pre-push", "category": "verbatim", "source": "shared/common/.githooks/pre-push", "executable": true },
+    { "dest": "cliff.toml", "category": "verbatim", "source": "shared/common/cliff.toml" },
+    { "dest": "scripts/check.sh", "category": "verbatim", "source": "shared/common/scripts/check.sh" },
+    { "dest": "scripts/check.node.sh", "category": "verbatim", "source": "shared/node/scripts/check.node.sh", "type": "node" },
+    { "dest": "scripts/check-manifest.mjs", "category": "verbatim", "source": "shared/node/scripts/check-manifest.mjs", "type": "node" },
+    { "dest": "scripts/check.rust.sh", "category": "verbatim", "source": "shared/rust/scripts/check.rust.sh", "type": "rust" },
+    { "dest": "SECURITY.md", "category": "template", "source": "shared/templates/SECURITY.md", "visibility": "public" },
+    { "dest": "README.md", "category": "seed", "source": "shared/seed/README.public.md", "visibility": "public" },
+    { "dest": "README.md", "category": "seed", "source": "shared/seed/README.private.md", "visibility": "private" },
+    { "dest": "CHANGELOG.md", "category": "seed", "source": "shared/seed/CHANGELOG.md" },
+    { "dest": "LICENSE", "category": "seed", "source": "shared/seed/LICENSE.mit", "visibility": "public" },
+    { "dest": "LICENSE", "category": "seed", "source": "shared/seed/LICENSE.private", "visibility": "private" }
+  ]
+}
