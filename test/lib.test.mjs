@@ -26,6 +26,7 @@ import {
 import { LOCK_FILE, blobId, parseLock, serializeLock } from '../scripts/lib/lock.mjs';
 import { MANIFEST_FILE, parseManifest, selectEntries } from '../scripts/lib/manifest.mjs';
 import {
+  findLinks,
   findModified,
   findStale,
   loadExpected,
@@ -409,6 +410,19 @@ describe('git and plan', () => {
       const content = file.category === 'block' ? makeBlock(body, markersFor(path)) : body;
       return { ...file, content, hash: blobId(content) };
     }),
+  });
+
+  test('findLinks reports managed paths that are or lie below a link', () => {
+    const lock = { entries: [{ path: 'old/file' }, { path: 'gone' }] };
+    const links = new Set(['tool.sh', 'old', 'gone', 'LICENSE', LOCK_FILE]);
+    const found = findLinks({
+      expected,
+      lock,
+      unmanaged: ['gone'],
+      isLink: (path) => links.has(path),
+    });
+    assert.deepEqual(found, ['LICENSE', LOCK_FILE, 'old/file', 'tool.sh']);
+    assert.deepEqual(findLinks({ expected, lock: null, unmanaged: [], isLink: () => false }), []);
   });
 
   test('git returns status and throws unless allowed', () => {

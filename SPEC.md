@@ -238,6 +238,8 @@ A malformed block counts as a conflict. A malformed block in a file that the rel
 
 Without `--force`, any conflict means nothing is written, each conflicting path is printed with a unified diff (`git diff --no-index`) and the exit code is 1. With `--force`, all other conflicts are overwritten or deleted. Repairing a malformed block with `--force` replaces the whole file (from its seed, if any).
 
+**Symbolic links.** A managed path is every path of the new release's output or the current lock that is not `unmanaged`, plus `.baseline.json` and `baseline.lock`. If a managed path, or a directory above it inside the project, is a symbolic link on disk (including a Windows junction) or is tracked with mode `120000`, nothing is written, the paths are printed and the exit code is 1, **also with `--force`**, because writing would reach the link target. This is checked before any conflict diff, so a target's content is not printed. `sync` skips the check when it ends early as already current, since it writes nothing then.
+
 After writing, every `executable` file gets the executable bit: `git add --chmod=+x -- <path>`, plus a filesystem `chmod 755` outside Windows.
 
 ### 10.2 `init`
@@ -354,6 +356,7 @@ ES modules, named exports only. `read` is `(path) => string | null`, reading a p
 
 - `loadExpected({ source, commit, version, config, year }) -> { version, commit, files }`, where each file is `{ path, category, content, initial, hash, executable }`. `content` is the file text, or for `block` the block with markers. `initial` is the rendered seed of a `block` file, else `null`. `hash` is `null` for `seed`. Manifest and sources are read from `commit`.
 - `planChanges({ expected, lock, unmanaged, read }) -> [{ path, category, op, content, executable, conflict }]` implementing section 10.1. `lock` may be `null`. `op` is `create`, `update`, `delete` or `refuse`; unchanged files yield no action. `content` is the full new file text (block already merged) or `null` for `delete` and `refuse`. A `refuse` action has `conflict: true` and must never be applied.
+- `findLinks({ expected, lock, unmanaged, isLink }) -> string[]`: the managed paths of section 10.1 for which `isLink(path)` is true for the path or one of its parent directories. `lock` may be `null`.
 - `nextLock(expected) -> Lock`
 - `findModified(lock, read) -> string[]`
 - `findStale(lock, expected) -> string[]`: paths whose `(hash, category, path)` differ between `lock` and `nextLock(expected)`.

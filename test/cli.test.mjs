@@ -9,6 +9,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -280,6 +281,74 @@ describe('init', () => {
       const result = baseline(['init', ...args, '--source', source, '--repo', 'o/n', '--visibility', 'public']);
       assert.equal(result.status, 2, result.stderr);
     }
+  });
+});
+
+describe('symbolic links', () => {
+  const args = (project) => [
+    'init', project, '--source', source, '--repo', 'o/n', '--visibility', 'public', '--force',
+  ];
+  const refused = (result, path) => {
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /nothing was written: symbolic links/);
+    assert.ok(result.stderr.includes(path), result.stderr);
+  };
+  const untouched = (project, ...paths) => {
+    for (const path of paths) assert.equal(existsSync(join(project, path)), false, path);
+  };
+  // False where this user or file system cannot create the link.
+  const link = (target, path, type) => {
+    try {
+      symlinkSync(target, path, type);
+      return true;
+    } catch (error) {
+      if (['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) return false;
+      throw error;
+    }
+  };
+
+  for (const path of ['.editorconfig', 'LICENSE', '.baseline.json']) {
+    test(`init refuses a dangling link at ${path}, also with --force`, (t) => {
+      const project = createProject();
+      const target = join(unique('outside'), 'target');
+      if (!link(target, join(project, path), 'file')) return t.skip('cannot create symlinks');
+      refused(baseline(args(project)), path);
+      assert.equal(existsSync(target), false);
+      untouched(project, 'AGENTS.md', 'baseline.lock');
+    });
+  }
+
+  test('init refuses a managed directory that is a link or junction', (t) => {
+    const project = createProject();
+    const outside = unique('outside');
+    const type = process.platform === 'win32' ? 'junction' : 'dir';
+    if (!link(outside, join(project, 'docs'), type)) return t.skip('cannot create symlinks');
+    refused(baseline(args(project)), 'docs/CONVENTIONS.md');
+    untouched(outside, 'CONVENTIONS.md');
+    untouched(project, 'AGENTS.md', '.baseline.json', 'baseline.lock');
+  });
+
+  // The index mode is set directly, so this runs where links cannot be created.
+  test('sync refuses a tracked link, also with --force', () => {
+    const releases = createSource();
+    const project = adopted(releases);
+    git(project, ['switch', '--quiet', '-c', 'feature/x']);
+    git(project, ['config', 'core.symlinks', 'false']);
+    write(project, { '.editorconfig': '../outside' });
+    const blob = git(project, ['hash-object', '-w', '.editorconfig']).stdout.trim();
+    git(project, ['update-index', '--cacheinfo', `120000,${blob},.editorconfig`]);
+    git(project, ['commit', '--quiet', '-m', 'test: link']);
+    release(releases, 'v0.2.0', { 'shared/common/editorconfig': 'root = true\n' });
+
+    const before = head(project);
+    const lock = read(project, 'baseline.lock');
+    const result = baseline(['sync', project, '--source', releases, '--in-place', '--force']);
+    refused(result, '.editorconfig');
+    assert.doesNotMatch(result.stdout, /outside/);
+    assert.equal(read(project, '.editorconfig'), '../outside');
+    assert.equal(read(project, 'baseline.lock'), lock);
+    assert.equal(head(project), before);
+    assert.equal(git(project, ['status', '--porcelain']).stdout, '');
   });
 });
 

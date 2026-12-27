@@ -1,12 +1,12 @@
 // `init`, and how `init` and `sync` load a release and apply planned changes.
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { CONFIG_FILE, parseConfig, serializeConfig } from './config.mjs';
 import { BaselineError } from './errors.mjs';
 import { git, tagCommit } from './git.mjs';
 import { LOCK_FILE, parseLock, serializeLock } from './lock.mjs';
-import { loadExpected, nextLock, planChanges } from './plan.mjs';
+import { findLinks, loadExpected, nextLock, planChanges } from './plan.mjs';
 import { openSource, projectPath, readerFor } from './status.mjs';
 
 export const options = {
@@ -80,10 +80,42 @@ function checkConflicts(actions, read, force) {
   if (problems.length > 0) throw new BaselineError(`nothing was written: ${problems.join('; ')}`);
 }
 
+// Whether a path is a symbolic link, on disk or in the index. Git for Windows may check out
+// a tracked link as a plain file that holds the target.
+function linkTest(project) {
+  const tracked = new Set(
+    git(project, ['ls-files', '--stage', '-z'])
+      .stdout.split('\0')
+      .filter((record) => record.startsWith('120000 '))
+      .map((record) => record.slice(record.indexOf('\t') + 1)),
+  );
+  return (path) => {
+    if (tracked.has(path)) return true;
+    try {
+      return lstatSync(join(project, path)).isSymbolicLink();
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
+      throw error;
+    }
+  };
+}
+
+// Throws before anything is read through a link or written (SPEC 10.1).
+function checkLinks(project, expected, lock, unmanaged) {
+  const links = findLinks({ expected, lock, unmanaged, isLink: linkTest(project) });
+  if (links.length > 0) {
+    throw new BaselineError(
+      `nothing was written: symbolic links in managed paths: ${links.join(', ')} ` +
+        '(replace them with regular files or directories; --force does not override this)',
+    );
+  }
+}
+
 // Loads the release and plans the changes to `project`, writing nothing.
 export function planRelease({ project, release, config, lock, force }) {
   const read = readerFor(project);
   const expected = loadExpected({ ...release, config });
+  checkLinks(project, expected, lock, config.unmanaged);
   const actions = planChanges({ expected, lock, unmanaged: config.unmanaged, read });
   checkConflicts(actions, read, force);
   return { expected, actions };

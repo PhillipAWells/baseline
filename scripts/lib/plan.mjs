@@ -1,7 +1,8 @@
 import { makeBlock, markersFor, readBlock, removeBlock, writeBlock } from './blocks.mjs';
+import { CONFIG_FILE } from './config.mjs';
 import { BaselineError } from './errors.mjs';
 import { showFile } from './git.mjs';
-import { blobId } from './lock.mjs';
+import { LOCK_FILE, blobId } from './lock.mjs';
 import { MANIFEST_FILE, parseManifest, selectEntries } from './manifest.mjs';
 import { render, templateValues } from './render.mjs';
 
@@ -104,6 +105,17 @@ export function planChanges({ expected, lock, unmanaged, read }) {
     .sort()
     .map((path) => planPath(path, files.get(path), entries.get(path), read(path)))
     .filter((action) => action !== null);
+}
+
+// Managed paths that are, or lie below, a symbolic link: writing them would reach the link target.
+export function findLinks({ expected, lock, unmanaged, isLink }) {
+  const skipped = new Set(unmanaged);
+  const paths = [...expected.files, ...(lock?.entries ?? [])]
+    .map((file) => file.path)
+    .filter((path) => !skipped.has(path));
+  return [...new Set([...paths, CONFIG_FILE, LOCK_FILE])]
+    .filter((path) => path.split('/').some((_, i, parts) => isLink(parts.slice(0, i + 1).join('/'))))
+    .sort();
 }
 
 export function nextLock({ version, commit, files }) {
