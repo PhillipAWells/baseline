@@ -187,6 +187,7 @@ describe('manifest', () => {
           '.github/dependabot.yml',
           '.github/workflows/ci.yml',
           '.github/workflows/maintenance.yml',
+          '.github/workflows/release.yml',
           '.gitignore',
           'AGENTS.md',
           'CHANGELOG.md',

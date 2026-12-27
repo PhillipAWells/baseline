@@ -202,6 +202,7 @@ describe('init', () => {
     fillPlaceholders(project);
     check(project);
     assert.equal(statusOf(project, source, 0).version, 'v0.1.0');
+    assert.match(read(project, '.github/workflows/release.yml'), /project-release\.yml@[0-9a-f]{40} # v0\.1\.0\n/);
     assert.match(git(project, ['ls-files', '--stage']).stdout, /^100755 \S+ 0\t\.githooks\/pre-push\n$/);
     assert.match(read(project, '.baseline.json'), /"repo": "owner\/demo"/);
 
@@ -228,6 +229,7 @@ describe('init', () => {
     fillPlaceholders(project);
     const tools = stubs('yarn', 'cargo');
     check(project, tools.env());
+    assert.match(read(project, '.github/workflows/release.yml'), /working-directory: \.\n      node: true\n      rust: true\n$/);
     assert.deepEqual(tools.lines(), [
       'yarn install --immutable',
       'yarn run format:check',
