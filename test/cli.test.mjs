@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -21,12 +22,13 @@ import { findShell, git } from '../scripts/lib/git.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const cli = join(repo, 'scripts/baseline.mjs');
-const scratch = mkdtempSync(join(tmpdir(), 'baseline-cli-'));
+// The long spelling, as the commands print it: TEMP may be a short 8.3 path.
+const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'baseline-cli-')));
 after(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 3 }));
 
 // Isolate Git from the user's configuration and from any surrounding hook.
 for (const key of Object.keys(process.env)) {
-  if (key.startsWith('GIT_') || key === 'CARGO_FEATURES') delete process.env[key];
+  if (key.startsWith('GIT_') || key === 'CARGO_FEATURES' || key === 'BASELINE_CHECK_ONLY') delete process.env[key];
 }
 writeFileSync(join(scratch, 'gitconfig'), '');
 Object.assign(process.env, {
@@ -109,6 +111,7 @@ const init = (project, source, ...args) =>
 function adopted(source, ...args) {
   const project = createProject();
   init(project, source, ...args);
+  fillPlaceholders(project);
   commitAll(project, 'chore: adopt baseline');
   git(project, ['branch', 'dev']);
   return project;
@@ -129,6 +132,13 @@ function check(project, env = process.env) {
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   return result;
+}
+
+// Replaces the placeholders of the seeds, as check.sh requires.
+function fillPlaceholders(project) {
+  for (const path of ['README.md', 'AGENTS.md']) {
+    write(project, { [path]: read(project, path).replace(/^TODO: .*$/gm, 'Demo.') });
+  }
 }
 
 // Stub tools that log their command line; STUB_FAIL names a line that exits 7.
@@ -161,7 +171,9 @@ before(() => {
 
 describe('command line', () => {
   test('help and usage errors', () => {
-    assert.match(succeeds(['--help']).stdout, /Usage:/);
+    const usage = succeeds(['--help']).stdout;
+    assert.match(usage, /Usage:/);
+    assert.match(usage, /\[--repo <owner\/name>\] \[--no-commit\]/);
     for (const args of [[], ['nope'], ['status'], ['status', scratch, '--nope'], ['status', 'missing-dir']]) {
       const result = baseline(args);
       assert.equal(result.status, 2, args.join(' '));
@@ -184,8 +196,15 @@ describe('init', () => {
     const { stdout } = init(project, source);
     assert.match(stdout, /git config core\.hooksPath \.githooks/);
     assert.match(stdout, /Junie/);
+    assert.match(stdout, /^Staged, to record the executable bit: \.githooks\/pre-push$/m);
+    const unfilled = spawnSync(findShell(), ['scripts/check.sh'], { cwd: project, encoding: 'utf8' });
+    assert.equal(unfilled.status, 1, unfilled.stdout + unfilled.stderr);
+    assert.match(unfilled.stderr, /^FAIL: unfilled placeholder: README\.md: TODO: description\.$/m);
+    assert.match(unfilled.stderr, /^FAIL: unfilled placeholder: AGENTS\.md: TODO: one-line description\.$/m);
+    fillPlaceholders(project);
     check(project);
     assert.equal(statusOf(project, source, 0).version, 'v0.1.0');
+    assert.match(read(project, '.github/workflows/release.yml'), /project-release\.yml@[0-9a-f]{40} # v0\.1\.0\n/);
     assert.match(git(project, ['ls-files', '--stage']).stdout, /^100755 \S+ 0\t\.githooks\/pre-push\n$/);
     assert.match(read(project, '.baseline.json'), /"repo": "owner\/demo"/);
 
@@ -200,6 +219,7 @@ describe('init', () => {
     const project = createProject({
       'package.json': JSON.stringify({
         name: '@pawells/demo',
+        version: '1.0.0',
         license: 'MIT',
         funding: 'https://github.com/sponsors/PhillipAWells',
         repository: 'https://github.com/owner/demo',
@@ -208,8 +228,10 @@ describe('init', () => {
       }),
     });
     init(project, source, '--type', 'rust', '--type', 'node');
+    fillPlaceholders(project);
     const tools = stubs('yarn', 'cargo');
     check(project, tools.env());
+    assert.match(read(project, '.github/workflows/release.yml'), /working-directory: \.\n      node: true\n      rust: true\n$/);
     assert.deepEqual(tools.lines(), [
       'yarn install --immutable',
       'yarn run format:check',
@@ -230,6 +252,7 @@ describe('init', () => {
     init(project, source);
     assert.match(read(project, 'CLAUDE.md'), /^<!-- >>> baseline -->\n@AGENTS\.md\n<!-- <<< baseline -->\n\n# Claude\n\nClaude line\.\n$/);
     assert.match(read(project, 'AGENTS.md'), /<!-- <<< baseline -->\n\n# Agents\n\nAgents line\.\n$/);
+    fillPlaceholders(project);
     check(project);
   });
 
@@ -398,6 +421,56 @@ describe('status', () => {
     assert.deepEqual(statusOf(project, source, 4).stale, ['baseline.lock']);
   });
 
+  const setOrigin = (project, url) => {
+    const has = git(project, ['remote'], { allowFailure: true }).stdout.includes('origin');
+    git(project, has ? ['remote', 'set-url', 'origin', url] : ['remote', 'add', 'origin', url]);
+  };
+
+  test('renamed: a GitHub origin other than repo, ignoring case', () => {
+    const project = adopted(source);
+    const forms = [
+      (slug) => `https://github.com/${slug}`,
+      (slug) => `https://github.com/${slug}.git`,
+      (slug) => `git@github.com:${slug}.git`,
+      (slug) => `ssh://git@github.com/${slug}.git`,
+    ];
+    for (const form of forms) {
+      setOrigin(project, form('Owner/DEMO'));
+      assert.deepEqual(statusOf(project, source, 0).states, [], form('Owner/DEMO'));
+      setOrigin(project, form('other/demo'));
+      assert.deepEqual(statusOf(project, source, 4).states, ['renamed'], form('other/demo'));
+    }
+    const result = baseline(['status', project, '--source', source]);
+    assert.equal(result.status, 4);
+    assert.match(
+      result.stdout,
+      /^renamed: \.baseline\.json has owner\/demo, origin is other\/demo; run sync --repo other\/demo$/m,
+    );
+
+    for (const url of ['https://example.invalid/other/demo.git', join(scratch, 'elsewhere')]) {
+      setOrigin(project, url);
+      assert.deepEqual(statusOf(project, source, 0).states, [], url);
+    }
+  });
+
+  test('renamed never prints the credentials of an origin URL, and wins over behind', () => {
+    const releases = createSource();
+    const project = adopted(releases);
+    release(releases, 'v0.2.0');
+    for (const url of [
+      'https://someone:s3cr3t@github.com/other/demo.git',
+      'https://s3cr3t@github.com/other/demo',
+      'ssh://s3cr3t@github.com:22/other/demo.git',
+    ]) {
+      setOrigin(project, url);
+      assert.deepEqual(statusOf(project, releases, 4).states, ['behind', 'renamed'], url);
+      for (const extra of [[], ['--json']]) {
+        const result = baseline(['status', project, '--source', releases, ...extra]);
+        assert.doesNotMatch(result.stdout + result.stderr, /s3cr3t/);
+      }
+    }
+  });
+
   test('invalid lock exits 2', () => {
     const project = adopted(source);
     write(project, { 'baseline.lock': 'nonsense\n' });
@@ -557,6 +630,85 @@ describe('sync', () => {
     const result = baseline(sync(project));
     assert.equal(result.status, 1);
     assert.match(result.stderr, /origin\/dev/);
+  });
+
+  // A public project on the current release, so that only `repo` can change.
+  const slugOf = (tree) => JSON.parse(read(tree, '.baseline.json')).repo;
+
+  test('--repo changes the repository at the current version and renders the templates', () => {
+    const own = createSource();
+    const project = adopted(own);
+    const tree = worktreeOf(project, 'v0.1.0');
+
+    assert.match(succeeds(['sync', project, '--source', own, '--repo', 'owner/demo']).stdout, /nothing to do/);
+    assert.equal(existsSync(tree), false);
+    const invalid = baseline(['sync', project, '--source', own, '--repo', 'https://s3cr3t@github.com/o/n']);
+    assert.equal(invalid.status, 2);
+    assert.match(invalid.stderr, /"repo" must be/);
+    assert.doesNotMatch(invalid.stdout + invalid.stderr, /s3cr3t/);
+    assert.equal(branchExists(project, 'feature/baseline-v0.1.0'), false);
+
+    succeeds(['sync', project, '--source', own, '--repo', 'new-owner/renamed']);
+    assert.equal(slugOf(tree), 'new-owner/renamed');
+    assert.match(read(tree, 'SECURITY.md'), /new-owner\/renamed/);
+    assert.equal(git(tree, ['status', '--porcelain']).stdout, '');
+    assert.equal(git(tree, ['log', '-1', '--format=%s']).stdout.trim(), 'chore(baseline): sync v0.1.0');
+    assert.match(git(tree, ['show', '--name-only', '--format=']).stdout, /^\.baseline\.json$/m);
+    statusOf(tree, own, 0);
+  });
+
+  test('--no-commit stages the changes and runs neither the check nor the commit', () => {
+    const own = createSource();
+    const project = adopted(own);
+    git(project, ['switch', '--quiet', 'dev']);
+    write(project, { 'scripts/check.project.sh': 'exit 1\n' });
+    commitAll(project);
+    const before = head(project, 'dev');
+    const tree = worktreeOf(project, 'v0.1.0');
+
+    const args = ['sync', project, '--source', own, '--repo', 'owner/renamed', '--no-commit'];
+    const { stdout } = succeeds(args);
+    assert.ok(stdout.includes(tree), stdout);
+    for (const part of [/not committed/, /sh scripts\/check\.sh/, /commit -m "chore\(baseline\): sync v0\.1\.0"/, /merge --no-ff/, /worktree remove/]) {
+      assert.match(stdout, part);
+    }
+    assert.equal(head(tree), before);
+    assert.equal(slugOf(tree), 'owner/renamed');
+    const staged = git(tree, ['diff', '--cached', '--name-only']).stdout;
+    assert.match(staged, /^\.baseline\.json$/m);
+    assert.match(staged, /^SECURITY\.md$/m);
+    assert.equal(git(tree, ['diff', '--name-only']).stdout, '');
+  });
+
+  test('--no-commit with nothing to change removes the worktree', () => {
+    const own = createSource();
+    const project = adopted(own);
+    assert.match(succeeds(['sync', project, '--source', own, '--no-commit']).stdout, /nothing to do/);
+    assert.equal(existsSync(worktreeOf(project, 'v0.1.0')), false);
+    assert.equal(branchExists(project, 'feature/baseline-v0.1.0'), false);
+  });
+
+  test('a renamed project is named, also when a version is applied', () => {
+    const own = createSource();
+    const project = adopted(own);
+    git(project, ['remote', 'add', 'origin', 'https://s3cr3t@github.com/other/demo.git']);
+    const line = /^renamed: \.baseline\.json has owner\/demo, origin is other\/demo; run sync --repo other\/demo$/m;
+    const args = ['sync', project, '--source', own, '--no-fetch'];
+
+    const current = succeeds(args);
+    assert.match(current.stdout, line);
+    assert.match(current.stdout, /nothing to do/);
+
+    release(own, 'v0.2.0', { 'shared/common/editorconfig': 'root = true\n# renamed\n' });
+    const applied = succeeds(args);
+    assert.match(applied.stdout, line);
+    assert.match(applied.stdout, /Committed on/);
+    assert.equal(slugOf(worktreeOf(project, 'v0.2.0')), 'owner/demo');
+    for (const { stdout, stderr } of [current, applied]) assert.doesNotMatch(stdout + stderr, /s3cr3t/);
+
+    git(project, ['switch', '--quiet', '-c', 'feature/x']);
+    const fixed = succeeds([...args, '--in-place', '--repo', 'other/demo']);
+    assert.doesNotMatch(fixed.stdout, /^renamed:/m);
   });
 
   test('requires an adopted project', () => {

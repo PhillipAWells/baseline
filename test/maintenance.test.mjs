@@ -131,6 +131,15 @@ describe('report', () => {
     assert.equal(renderIssue(structuredClone(value)), text);
   });
 
+  test('names both repositories of a renamed project', () => {
+    const renamed = { repo: 'owner/demo', origin: 'owner/new' };
+    const text = renderIssue(report({ status: status({ states: ['renamed'], renamed }) }));
+    assert.ok(
+      text.includes('- `renamed`: `.baseline.json` has `owner/demo`, origin is `owner/new`; run `sync --repo owner/new`'),
+      text,
+    );
+  });
+
   test('keeps an error message inside a code block', () => {
     const text = renderIssue(report({ status: null, error: 'first\n```\n@someone' }));
     assert.ok(text.includes('## Error\n\n    first\n    ```\n    @someone\n'), text);
@@ -245,6 +254,16 @@ describe('maintenance.mjs', () => {
     assert.deepEqual(value.status.states, []);
     assert.equal(value.error, null);
     assert.deepEqual(value.deps, { outdated: [], unchecked: [] });
+  });
+
+  test('a renamed repository is in the issue, without the credentials of origin', (t) => {
+    t.mock.method(console, 'log', () => {});
+    const project = adopted();
+    git(project, ['remote', 'add', 'origin', 'https://x-access-token:s3cr3t@github.com/owner/new.git']);
+    const github = fakeGitHub();
+    assert.equal(main(args(project), { gh: github.run }), 0);
+    assert.ok(github.issues[0].body.includes('origin is `owner/new`'), github.issues[0].body);
+    assert.doesNotMatch(github.issues[0].body, /s3cr3t/);
   });
 
   test('inspect turns an evaluation failure into the error', () => {

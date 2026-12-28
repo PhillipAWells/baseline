@@ -1,0 +1,14 @@
+{
+  "name": "@pawells/baseline-release-fixture",
+  "version": "99.0.0",
+  "description": "Fixture of the release workflow. Never published.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PhillipAWells/baseline.git"
+  },
+  "funding": "https://github.com/sponsors/PhillipAWells",
+  "publishConfig": {
+    "access": "public"
+  }
+}

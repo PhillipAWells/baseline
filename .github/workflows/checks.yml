@@ -1,5 +1,6 @@
 # Reusable checks for every project type: runs the project's scripts/check.sh.
-# A project with both types sets up both toolchains in one job.
+# A project with both types sets up both toolchains in one job, and runs the Rust
+# checks in one matrix entry only.
 name: Checks
 
 on:
@@ -21,6 +22,10 @@ on:
         description: Project root within the repository
         type: string
         default: .
+      cache:
+        description: Cache Cargo downloads and dependency builds; releases pass false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -33,6 +38,9 @@ jobs:
       matrix:
         # Without node there is one job and no Node setup.
         node: ${{ fromJSON(inputs.node && inputs.node-versions || '[""]') }}
+    env:
+      # With both types, only the entry for the first Node version runs the Rust checks.
+      BASELINE_CHECK_ONLY: ${{ inputs.node && inputs.rust && strategy.job-index > 0 && 'node' || '' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -50,10 +58,25 @@ jobs:
           npm install -g corepack@0.37.0
           corepack enable
 
-      - if: inputs.rust
+      - if: inputs.rust && env.BASELINE_CHECK_ONLY != 'node'
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
+
+      # Without a toolchain argument, rustup installs what the file declares,
+      # adding its targets and components to an already installed toolchain.
+      - if: inputs.rust && env.BASELINE_CHECK_ONLY != 'node'
+        run: |
+          if [ -f rust-toolchain.toml ]; then
+            rustup toolchain install
+          fi
+        working-directory: ${{ inputs.working-directory }}
+
+      # After the toolchain, because the cache key includes the rustc version.
+      - if: inputs.rust && inputs.cache && env.BASELINE_CHECK_ONLY != 'node'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.working-directory }}
 
       - run: sh scripts/check.sh
         working-directory: ${{ inputs.working-directory }}

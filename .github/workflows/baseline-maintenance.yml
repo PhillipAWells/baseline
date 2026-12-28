@@ -29,6 +29,17 @@ jobs:
           path: project
           persist-credentials: false
 
+      # An empty value would check out the default branch instead of the pinned commit.
+      - name: Require the commit of this workflow
+        env:
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          if [ -z "$WORKFLOW_REPOSITORY" ] || [ -z "$WORKFLOW_SHA" ]; then
+            echo "::error::job.workflow_repository or job.workflow_sha is empty"
+            exit 1
+          fi
+
       # The release the caller pins, with every tag.
       - uses: actions/checkout@v7
         with:

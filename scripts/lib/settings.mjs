@@ -26,6 +26,9 @@ const RULESET = {
   rules: list((rule) => isObject(rule) && string(rule.type)),
 };
 
+// The parts of a ruleset that are compared; rulesets are matched by name.
+const RULESET_FIELDS = Object.keys(RULESET).filter((key) => key !== 'name');
+
 const SCHEMA = {
   branches: list(string),
   repository: {
@@ -330,6 +333,7 @@ function snapshot(github, desired) {
     const { ruleset, expected, id, note } = entry;
     add(`rulesets.${ruleset.name}`, expected, { value: entry.actual, error: entry.error }, {
       note,
+      ruleset: true,
       // Without the existing rulesets a write could duplicate one.
       blocked: () => (entry.error ? `cannot read the rulesets: ${entry.error}` : null),
       write: () =>
@@ -364,15 +368,29 @@ function snapshot(github, desired) {
 
 const matches = (entry) => !entry.error && same(entry.actual, entry.expected);
 
-function item(entry, status, reason = null) {
-  const { key, expected, actual } = entry;
-  return { key, status, expected, actual, reason };
+/** The ruleset fields in which `value` differs from `expected`; all of them when there is none. */
+function differingFields(expected, value) {
+  if (value === null) return RULESET_FIELDS;
+  return RULESET_FIELDS.filter((name) => !same(expected[name], value[name]));
 }
 
-function manualItem(entry) {
+/** `before` holds the values read ahead of any change; only `--apply` has it. */
+function item(entry, status, reason = null, before = null) {
+  const { key, expected, actual } = entry;
+  const result = { key, status, expected, actual, reason };
+  if (before) result.previous = before.get(key) ?? null;
+  if (entry.ruleset && status !== 'ok') {
+    // An applied ruleset now matches, so its fields are those the run changed.
+    const compared = status === 'applied' ? result.previous : actual;
+    result.fields = entry.error ? [] : differingFields(expected, compared);
+  }
+  return result;
+}
+
+function manualItem(entry, before) {
   return entry.actual.length > 0
-    ? item(entry, 'ok')
-    : item(entry, 'advice', 'empty; set it by hand');
+    ? item(entry, 'ok', null, before)
+    : item(entry, 'advice', 'empty; set it by hand', before);
 }
 
 export function checkSettings({ gh, repo, desired }) {
@@ -389,7 +407,9 @@ export function applySettings({ gh, repo, desired }) {
   const github = client(gh, repo);
   const skipped = new Map();
   const written = new Map();
+  const before = new Map();
   for (const entry of snapshot(github, desired)) {
+    before.set(entry.key, entry.actual);
     if (entry.manual || matches(entry)) continue;
     const blocked = entry.blocked?.() ?? null;
     if (blocked !== null) skipped.set(entry.key, blocked);
@@ -398,15 +418,17 @@ export function applySettings({ gh, repo, desired }) {
   }
 
   return snapshot(github, desired).map((entry) => {
-    if (entry.manual) return manualItem(entry);
+    if (entry.manual) return manualItem(entry, before);
     const response = written.get(entry.key);
     if (matches(entry)) {
-      return response ? item(entry, 'applied') : item(entry, 'ok', entry.note ?? null);
+      return response
+        ? item(entry, 'applied', null, before)
+        : item(entry, 'ok', entry.note ?? null, before);
     }
-    if (skipped.has(entry.key)) return item(entry, 'skipped', skipped.get(entry.key));
+    if (skipped.has(entry.key)) return item(entry, 'skipped', skipped.get(entry.key), before);
     let reason = entry.error ?? 'the change did not take effect';
     if (response && !response.ok) reason = reasonFor(response);
-    return item(entry, 'refused', reason);
+    return item(entry, 'refused', reason, before);
   });
 }
 
@@ -416,10 +438,30 @@ function exitCode(items) {
   return statuses.has('differs') || statuses.has('unknown') ? 4 : 0;
 }
 
-function line({ key, status, expected, actual, reason }) {
-  const scalar = (value) => value !== null && typeof value !== 'object';
-  const values = scalar(expected) ? `expected ${expected}, actual ${actual ?? 'unknown'}` : null;
-  const detail = [values, reason].filter(Boolean).join('; ');
+function format(value) {
+  if (value === null) return 'unknown';
+  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
+
+/** What a text line says about the values of an item, or null. */
+function describeValues({ status, expected, actual, previous, fields }) {
+  const applied = status === 'applied';
+  const compare = (wanted, before, now) =>
+    applied ? `${format(before)} -> ${format(now)}` : `expected ${format(wanted)}, actual ${format(now)}`;
+  if (fields === undefined) return expected === null ? null : compare(expected, previous, actual);
+  // No fields: the ruleset could not be read, and the reason says why.
+  if (fields.length === 0) return null;
+  if ((applied ? previous : actual) === null) {
+    return applied ? 'does not exist -> created' : 'does not exist';
+  }
+  return fields
+    .map((name) => `${name}: ${compare(expected[name], previous?.[name], actual[name])}`)
+    .join('; ');
+}
+
+function line(entry) {
+  const { key, status, reason } = entry;
+  const detail = [describeValues(entry), reason].filter(Boolean).join('; ');
   return detail ? `${status}: ${key}: ${detail}` : `${status}: ${key}`;
 }
 
@@ -446,6 +488,9 @@ export async function run(positionals, values, { gh = runGh } = {}) {
   } else {
     for (const entry of items) {
       if (entry.status !== 'ok') console.log(line(entry));
+    }
+    if (items.every((entry) => entry.status === 'ok' || entry.status === 'advice')) {
+      console.log(`all settings match: ${repo}`);
     }
   }
   return exitCode(items);

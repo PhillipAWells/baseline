@@ -8,7 +8,7 @@ import { api, gh as runGh } from './gh.mjs';
 import { git } from './git.mjs';
 import { inspect } from './report.mjs';
 import { checkSettings, parseDesired } from './settings.mjs';
-import { openSource } from './status.mjs';
+import { openSource, originSlug, renamedLine } from './status.mjs';
 
 export const options = {
   owner: { type: 'string' },
@@ -21,14 +21,7 @@ const SCHEDULE = 'maintenance.yml';
 const SCHEDULE_PATH = `.github/workflows/${SCHEDULE}`;
 const LOGIN = /^[A-Za-z0-9_.-]+$/;
 const SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const ORIGIN = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/]+\/[^/]+?)(?:\.git)?\/?$/i;
 const INFORMATIONAL = new Set(['not-adopted', 'empty']);
-
-/** The slug of the source repository's `origin`, or null. */
-function sourceSlug(source) {
-  const { status, stdout } = git(source, ['remote', 'get-url', 'origin'], { allowFailure: true });
-  return status === 0 ? (ORIGIN.exec(stdout.trim())?.[1] ?? null) : null;
-}
 
 function listRepositories(gh, owner) {
   const args = ['repo', 'list', owner, '--no-archived', '--source', '--limit', '1000', '--json', 'nameWithOwner'];
@@ -114,6 +107,7 @@ function visit({ gh, source, latest, desired, enableSchedules }, directory, entr
   for (const key of ['modified', 'stale']) {
     for (const path of status[key]) entry.details.push(`${key}: ${path}`);
   }
+  if (status.renamed) entry.details.push(renamedLine(status.renamed));
   if (status.states.includes('not-adopted')) return;
 
   const differing = checkSettings({ gh, repo: slug, desired }).filter(
@@ -127,7 +121,7 @@ function visit({ gh, source, latest, desired, enableSchedules }, directory, entr
 
 export function survey({ gh, source, latest, owner, exclude = [], desired, enableSchedules = false }) {
   const skipped = new Set(
-    [sourceSlug(source), ...exclude].filter(Boolean).map((slug) => slug.toLowerCase()),
+    [originSlug(source), ...exclude].filter(Boolean).map((slug) => slug.toLowerCase()),
   );
   const context = { gh, source, latest, desired, enableSchedules };
 
