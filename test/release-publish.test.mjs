@@ -264,10 +264,11 @@ describe('the two tarball readers', () => {
     }
   });
 
-  it('accepts an ordinary Yarn tarball', () => {
+  it('accepts an ordinary Yarn tarball and says that npm confirmed it', () => {
     const directory = holding(YARN_TARBALL);
-    const npm = fakeNpm();
-    assert.deepEqual(run(directory, npm).published, ['@pawells/a@1.2.0']);
+    const { published, output } = run(directory, fakeNpm({ version: '11.7.0' }));
+    assert.deepEqual(published, ['@pawells/a@1.2.0']);
+    assert.match(output, /^npm 11\.7\.0 read @pawells\/a@1\.2\.0 with its own reader and confirms/m);
   });
 });
 

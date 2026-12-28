@@ -94,7 +94,8 @@ describe('readPackages', () => {
     assert.deepEqual(files(packages), ['package.json', 'packages/a/package.json']);
     assert.deepEqual(
       problems,
-      patterns.map((pattern) => ({ file: 'package.json', field: `workspaces: unsupported pattern ${pattern}` })),
+      // A pattern is reported once: without backslashes to replace, `outside` is listed twice.
+      [...new Set(patterns)].map((pattern) => ({ file: 'package.json', field: `workspaces: unsupported pattern ${pattern}` })),
     );
   });
 
@@ -180,6 +181,28 @@ describe('cargoVersions', () => {
       { file: 'Cargo.toml', version: '1.0.0' },
       { file: 'crates/b/Cargo.toml', version: '1.1.0' },
     ]);
+  });
+});
+
+describe('cargoVersions with another spelling of the root', () => {
+  // A link here; on Windows a short 8.3 name does the same.
+  it('names a member relative to the root, however either is spelled', (t) => {
+    const real = project({ 'Cargo.toml': '' });
+    const alias = join(mkdtempSync(join(scratch, 'c-')), 'alias');
+    try {
+      symlinkSync(real, alias, 'junction');
+    } catch (error) {
+      if (error.code !== 'EPERM' && error.code !== 'EACCES') throw error;
+      return t.skip('links cannot be created');
+    }
+    for (const [root, path] of [[alias, real], [real, alias]]) {
+      // Also a member that is not there.
+      for (const file of ['Cargo.toml', 'crates/none/Cargo.toml']) {
+        const member = { id: 'a', version: '1.0.0', manifest_path: join(path, file) };
+        const text = JSON.stringify({ workspace_members: ['a'], packages: [member] });
+        assert.deepEqual(cargoVersions(text, root), [{ file, version: '1.0.0' }]);
+      }
+    }
   });
 });
 
