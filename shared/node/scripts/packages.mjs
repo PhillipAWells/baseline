@@ -1,7 +1,7 @@
 // Finds the packages of a project and applies the one-version rule.
 // Managed by baseline: no dependencies, and nothing runs on import.
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const hasVersion = (pkg) => typeof pkg.version === 'string' && pkg.version !== '';
@@ -167,6 +167,19 @@ export function publishProblems(packages, visibility) {
   return problems;
 }
 
+// The long, link-free spelling of a path, so that two spellings of one place
+// compare (Windows has short 8.3 names). What does not exist keeps its name below
+// the nearest directory that does.
+function realOf(path) {
+  try {
+    return realpathSync.native(path);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    const parent = dirname(path);
+    return parent === path ? path : join(realOf(parent), basename(path));
+  }
+}
+
 /** The workspace members in `cargo metadata --no-deps --format-version 1` output. */
 export function cargoVersions(metadataText, root) {
   const metadata = JSON.parse(metadataText);
@@ -176,10 +189,11 @@ export function cargoVersions(metadataText, root) {
     throw new Error('not the output of cargo metadata');
   }
   const members = new Set(metadata.workspace_members);
+  const base = realOf(root);
   return metadata.packages
     .filter((member) => members.has(member.id))
     .map((member) => ({
-      file: relative(root, member.manifest_path).split(sep).join('/'),
+      file: relative(base, realOf(member.manifest_path)).split(sep).join('/'),
       version: member.version,
     }));
 }

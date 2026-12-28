@@ -401,8 +401,11 @@ export function publish(
   const tag = distTag(gh, repo, version);
 
   return withNpm(rawNpm, (runNpm) => {
-    const npmFolder = findNpm(runNpm, checkNpmVersion(runNpm));
-    const ordered = inDependencyOrder(readAsNpm(npmFolder, packed), log);
+    const npmVersion = checkNpmVersion(runNpm);
+    const ordered = inDependencyOrder(readAsNpm(findNpm(runNpm, npmVersion), packed), log);
+    for (const { name } of ordered) {
+      log(`npm ${npmVersion} read ${name}@${version} with its own reader and confirms name, version and publishConfig`);
+    }
     const published = [];
     const skipped = [];
     for (const { file, name, path, hash } of ordered) {

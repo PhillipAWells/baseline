@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -21,7 +22,8 @@ import { findShell, git } from '../scripts/lib/git.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const cli = join(repo, 'scripts/baseline.mjs');
-const scratch = mkdtempSync(join(tmpdir(), 'baseline-cli-'));
+// The long spelling, as the commands print it: TEMP may be a short 8.3 path.
+const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'baseline-cli-')));
 after(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 3 }));
 
 // Isolate Git from the user's configuration and from any surrounding hook.
