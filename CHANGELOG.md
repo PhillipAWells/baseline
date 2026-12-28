@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.2.0 - 2026-12-28
+
+### Features
+
+- **BREAKING:** Fail checks on unfilled placeholders and add package discovery
+- Report old and new values in settings
+- **ci:** Run Rust checks once in mixed projects and cache builds
+- **BREAKING:** Require one version across all packages of a project
+- Detect renamed repositories and add sync --repo and --no-commit
+- Add release verification, version stamping and packing
+- Add publish, GitHub release and cleanup steps
+- Add the publish gate command
+- **BREAKING:** Add the release workflow to every project
+- **ci:** Add the reusable project release workflow
+
+### Bug Fixes
+
+- Omit the memory workspace line from public projects
+- Share the publish checks and count only release tags on main
+- Keep Git's repository variables from the pre-push checks
+- Compare paths by their real spelling and log the manifest check
+
+### Documentation
+
+- Fast-forward dev after a release
+- Specify project releases and the publish gate
+- Document releases and the first-commit exception
+- Document releases and the publish gate
+
 ## 0.1.1 - 2026-12-27
 
 ### Features
