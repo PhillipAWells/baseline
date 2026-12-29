@@ -110,8 +110,9 @@ Owned by the project, at its root.
 | `types` | yes | Array without duplicates, values `node` and `rust`, may be empty |
 | `visibility` | yes | `public` or `private` |
 | `unmanaged` | no (default `[]`) | `dest` paths the project takes over |
+| `licenses` | no (default `{}`) | Object mapping a workspace package directory (repository-relative, forward slashes) to the licence of that package instead of `MIT`. The only value is `Apache-2.0`. A non-empty object needs `visibility` `public` |
 
-Unknown keys are errors. Every error names the field. Serialized with 2-space indentation, a trailing newline, and the key order shown.
+Unknown keys are errors. Every error names the field. Serialized with 2-space indentation, a trailing newline, and the key order shown, then `licenses` when it is not empty. No option sets `licenses`; it is edited by hand, and changing it does not need `sync`.
 
 An `unmanaged` path is not written, seeded, locked or checked against the lock. After changing `types`, `visibility` or `unmanaged`, run `sync`; until then `status` reports the project as stale.
 
@@ -570,6 +571,7 @@ Reads `.baseline.json` and `package.json`. Prints one `FAIL: <package.json path>
 
 - Root: `license` is `MIT` (public) or `UNLICENSED` (private); `funding` is `https://github.com/sponsors/PhillipAWells`; `packageManager` is `yarn@` version 2 or later; `scripts` has `format:check`, `lint`, `build`, `test`.
 - Every publishable package (root or workspace without `"private": true`): `name` starts with `@pawells/`; `license` and `funding` as above; `repository` (string or `url`) names `github.com/<repo>`, the whole `owner/name` slug and nothing else, ignoring case (`namesRepository`, section 11).
+- A workspace package listed in `.baseline.json` `licenses` must instead have that exact `license`. It must have its own regular file `LICENSE`, not a link (`LICENSE missing`). When its directory has a `NOTICE`, that must be a regular file (`NOTICE is not a file`) and, if `package.json` has `files`, listed in it as `NOTICE` (`files must list NOTICE`). The declaration is the only way to another licence: nothing in the package selects one. An entry that names no publishable workspace package, the root included, fails (`.baseline.json: licenses.<dir>: not a publishable workspace package`). The root `license` is unaffected. Cargo licences are not checked.
 - A publishable package also fails for any `publishConfig` key other than an `access` that matches the visibility (`publishConfig.<key> is not allowed`, `publishConfig.access must be <access>`), and for a `dependencies`, `peerDependencies` or `optionalDependencies` entry on a private workspace package, `npm:` aliases included (`publishProblems`, section 11).
 - Workspaces come from `workspaces` (array, or object with `packages`). Path segments may be literal or `*`. Other patterns (`**`, `!`, braces) and patterns that could leave the project (section 11) fail with a message. Directories without `package.json` are skipped.
 - One version per repository. These must all be equal: the `version` of every publishable package (which must have one), of the root `package.json` if it has one, and, with `--cargo-metadata` (read from standard input), of every Cargo workspace member. Each that differs from the first is reported as `FAIL: <path>: version <found>, expected <first>`. Private workspace packages are ignored. A repository with only Rust has this checked by the release (section 15.6), not by `check.sh`. `cargo metadata` input that is not JSON is `FAIL: cargo metadata: invalid JSON`; JSON of the wrong shape is `FAIL: cargo metadata: not the output of cargo metadata`.
@@ -990,7 +992,7 @@ These apply to every project. Core rules are in the `AGENTS.md` block; detail is
 - **First commit:** pushed to `main`, then `dev` is created from it and pushed at once, so that CI checks it (section 15.5).
 - **Dependencies and security:** as in section 15.4; public repositories have `SECURITY.md`; secret scanning where available.
 - **Files:** `.gitignore`, `.editorconfig`, `.gitattributes` (LF); `.github/FUNDING.yml`, with the repository's sponsorship button enabled; `README.md` with title, description, badges, installation, usage, license; badge rules for public and private; repository topics and matching npm `keywords`.
-- **Licensing:** public `MIT`; private `UNLICENSED` with "All rights reserved".
+- **Licensing:** public `MIT`, except packages declared in `.baseline.json` `licenses` (section 5); private `UNLICENSED` with "All rights reserved".
 - **Setup per clone:** `git config core.hooksPath .githooks`; Junie IDE guidelines path `AGENTS.md`. Never enable hooks through global Git config.
 - **Shared files:** change them in baseline and `sync`, or list the path in `unmanaged`.
 

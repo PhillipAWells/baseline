@@ -111,6 +111,21 @@ describe('config', () => {
     );
   });
 
+  test('keeps declared licences and rejects others', () => {
+    const declared = config({ licenses: { 'packages/a': 'Apache-2.0' } });
+    assert.deepEqual(parseConfig(serializeConfig(declared)), declared);
+    assert.equal('licenses' in parseConfig(JSON.stringify(config({ licenses: {} }))), false);
+    for (const value of [
+      config({ licenses: null }),
+      config({ licenses: ['packages/a'] }),
+      config({ licenses: { '../a': 'Apache-2.0' } }),
+      config({ licenses: { 'packages/a': 'GPL-3.0-only' } }),
+      config({ licenses: declared.licenses, visibility: 'private' }),
+    ]) {
+      assert.throws(() => parseConfig(JSON.stringify(value)), exits(2, /"licenses"/));
+    }
+  });
+
   test('errors exit 2 and name the field', () => {
     const cases = [
       [{ ...valid, extra: 1 }, /extra/],
