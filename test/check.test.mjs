@@ -638,9 +638,9 @@ describe('check-manifest.mjs', () => {
     repository: { type: 'git', url: 'git+https://GitHub.com/Owner/Name.git' },
   };
 
-  function manifest(pkg, { visibility = 'public', files = {}, cargo } = {}) {
+  function manifest(pkg, { visibility = 'public', licenses, files = {}, cargo } = {}) {
     const root = project({ scripts: ['scripts/check-manifest.mjs', 'scripts/packages.mjs'], git: false });
-    write(root, '.baseline.json', JSON.stringify({ repo: 'owner/name', types: ['node'], visibility }));
+    write(root, '.baseline.json', JSON.stringify({ repo: 'owner/name', types: ['node'], visibility, licenses }));
     if (pkg !== undefined) write(root, 'package.json', typeof pkg === 'string' ? pkg : JSON.stringify(pkg));
     for (const [path, content] of Object.entries(files)) {
       write(root, path, typeof content === 'string' ? content : JSON.stringify(content));
@@ -667,6 +667,62 @@ describe('check-manifest.mjs', () => {
   it('requires UNLICENSED for a private repository', () => {
     assert.deepEqual(manifest(rootPackage, { visibility: 'private' }), at('package.json', 'license'));
     assert.deepEqual(manifest({ ...rootPackage, license: 'UNLICENSED' }, { visibility: 'private' }), []);
+  });
+
+  describe('licenses override', () => {
+    const workspaces = ['packages/*'];
+    const apache = { ...publishable, license: 'Apache-2.0' };
+    const licenses = { 'packages/a': 'Apache-2.0' };
+    const own = { 'packages/a/package.json': apache, 'packages/a/LICENSE': 'Apache License\n' };
+    const lint = (files, options = {}) => manifest({ ...rootPackage, workspaces }, { licenses, files, ...options });
+    const inPackage = (...fields) => at('packages/a/package.json', ...fields);
+
+    it('is strict without a declaration, whatever the package ships', () => {
+      assert.deepEqual(lint(own, { licenses: undefined }), inPackage('license'));
+    });
+
+    it('accepts the declared licence with its own LICENSE and NOTICE', () => {
+      assert.deepEqual(lint(own), []);
+      const notice = { ...own, 'packages/a/NOTICE': 'x\n' };
+      assert.deepEqual(lint(notice), []);
+      assert.deepEqual(lint({ ...notice, 'packages/a/package.json': { ...apache, files: ['LICENSE', 'NOTICE'] } }), []);
+    });
+
+    it('applies only to the declared package, and requires the declared licence', () => {
+      const other = { ...apache, name: '@pawells/b' };
+      assert.deepEqual(lint({ ...own, 'packages/b/package.json': other }), at('packages/b/package.json', 'license'));
+      assert.deepEqual(lint({ ...own, 'packages/a/package.json': publishable }), inPackage('license'));
+    });
+
+    it('requires the package to ship LICENSE and NOTICE', () => {
+      // The root LICENSE of the project does not count.
+      assert.deepEqual(lint({ 'packages/a/package.json': apache }), inPackage('LICENSE missing'));
+      for (const files of [['dist'], 'NOTICE']) {
+        assert.deepEqual(
+          lint({ ...own, 'packages/a/NOTICE': 'x\n', 'packages/a/package.json': { ...apache, files } }),
+          inPackage('files must list NOTICE'),
+        );
+      }
+    });
+
+    it('rejects an entry that names no publishable workspace', () => {
+      const unused = (dir) => at('.baseline.json', `licenses.${dir}: not a publishable workspace package`);
+      for (const dir of ['packages/missing', '.']) {
+        assert.deepEqual(lint(own, { licenses: { ...licenses, [dir]: 'Apache-2.0' } }), unused(dir));
+      }
+      assert.deepEqual(lint({ 'packages/a/package.json': { ...apache, private: true } }), unused('packages/a'));
+    });
+
+    it('rejects other licences, private repositories and other shapes', () => {
+      assert.deepEqual(
+        lint(own, { licenses: { 'packages/a': 'GPL-3.0-only' } }),
+        at('.baseline.json', 'licenses.packages/a'),
+      );
+      assert.deepEqual(lint(own, { visibility: 'private' }), at('.baseline.json', 'licenses'));
+      for (const value of [null, ['packages/a'], 'Apache-2.0']) {
+        assert.deepEqual(lint(own, { licenses: value }), at('.baseline.json', 'licenses'));
+      }
+    });
   });
 
   it('reports each root field', () => {

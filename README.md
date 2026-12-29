@@ -238,6 +238,26 @@ A file that already exists at one of these paths and differs is a conflict: `ini
 
 Keep your own `ci.yml` when the project needs something the shared one does not offer, such as another runner or system packages. You then maintain its workflow pin yourself.
 
+## Another licence for one package
+
+A publishable package of a public repository must be `MIT`. To publish one workspace package under `Apache-2.0`, declare it in `.baseline.json`, keyed by its directory:
+
+```json
+{
+  "repo": "owner/name",
+  "types": ["node"],
+  "visibility": "public",
+  "unmanaged": [],
+  "licenses": {
+    "packages/my-package": "Apache-2.0"
+  }
+}
+```
+
+The package needs `"license": "Apache-2.0"` and its own `LICENSE` file. A `NOTICE` file, when present, must be listed in `files` if `package.json` has one. `Apache-2.0` is the only override, the root package cannot have one, and Cargo licences are not checked.
+
+Older releases reject the `licenses` key, so `sync` to a release that has it before adding it.
+
 ## Making a release
 
 This is for an adopted project. All packages of a repository share one version. The full procedure, including version and changelog commits, is in the project's `docs/CONVENTIONS.md`.
