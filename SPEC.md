@@ -394,7 +394,7 @@ The publish gate, run before any release or dev release tag, on the maintainer's
      ```
 
      A package has one trusted publisher ([docs](https://docs.npmjs.com/cli/v11/commands/npm-trust)), so also print that one naming another repository or file is replaced: `npm trust revoke <name> --id <id>`, then `npm trust github` again. When the `repository.url` of the published package names a GitHub repository other than `repo` (ignoring case), print a warning with both.
-   - **`E404`:** report it as not found, and that `npm` also answers 404 for a private package that the login cannot see or has no access to. Print the instruction to publish it once by hand: version `0.0.0` (suggested), `npm publish --access public` or `restricted` by visibility, then run `gate` again.
+   - **`E404`:** report it as not found, and that `npm` also answers 404 for a private package that the login cannot see or has no access to. Print the instruction to publish it once by hand: version `0.0.0` (suggested), or the next patch version after the highest old one if npm refuses it for a name whose versions were unpublished; `npm publish --access public` or `restricted` by visibility; then run `gate` again.
    - **Any other failure:** report it as not checked. `E401`, `E403`, `ENEEDAUTH` and `EOTP` are reported as refused access, with `npm login` as the remedy; anything else by its error code or exit status.
 6. When at least one package exists, print once that `npm trust` needs 2FA and `npm` 11.15 or later, and that a new trusted publisher expires unless a publish succeeds within 2 days ([docs](https://docs.npmjs.com/trusted-publishers)).
 

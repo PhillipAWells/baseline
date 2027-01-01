@@ -43,7 +43,7 @@ The core rules are in the shared rules block of `AGENTS.md`. Read them first. Th
 Do not tag until every step is done for every publishable package.
 
 1. In a baseline checkout, with npm logged in, run `node scripts/baseline.mjs gate <project-path>`. It publishes, configures and tags nothing.
-2. For each package it reports missing, ask the user to publish it once by hand as `0.0.0`, never as a real release version, then run `gate` again.
+2. For each package it reports missing, ask the user to publish it once by hand as `0.0.0`, never as a real release version, then run `gate` again. If npm refuses `0.0.0` because the name had versions that were unpublished, use the next patch version after the highest of them.
 3. The maintainer, not an agent, runs `npm trust list`, revokes a publisher that names another repository or file (`npm trust revoke <name> --id <id>`), then runs the `npm trust github` command that `gate` prints, and confirms that the trusted publisher names `release.yml`. These commands need two-factor authentication and npm 11.15 or later. `gate` cannot check this step.
 4. Tag within 2 days of configuring a new trusted publisher.
 
