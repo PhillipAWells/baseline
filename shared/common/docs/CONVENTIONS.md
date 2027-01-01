@@ -51,10 +51,10 @@ Do not tag until every step is done for every publishable package.
 
 All packages of a repository share one version and release together.
 
-1. On a work branch off `dev`, set the version everywhere: `Cargo.toml`, followed by `cargo update --workspace`, and each `package.json`. Run `git cliff --tag vX.Y.Z -o CHANGELOG.md`, commit as `chore(release): vX.Y.Z` and merge into `dev`.
+1. On a work branch off `dev`, set the version everywhere: `Cargo.toml`, including the `=X.Y.Z` requirements between members, followed by `cargo update --workspace`, and each `package.json`. Run `git cliff --tag vX.Y.Z -o CHANGELOG.md`, commit as `chore(release): vX.Y.Z` and merge into `dev`.
 2. Before the first publish of a package, pass the [publish gate](#publish-gate).
 3. Optionally, make a dev release: do a dry run, then tag `dev` with `vX.Y.Z-dev.N` when the user asks.
-4. Merge `dev` into `main` once CI passes. Do a dry run, then tag `main` with `vX.Y.Z` when the user asks.
+4. Merge `dev` into `main` once CI passes and the maintainer has approved this merge. Do a dry run, then tag `main` with `vX.Y.Z` when the user asks.
 5. After the release is published, fast-forward `dev` as under [Versions and tags](#versions-and-tags). The maintainer, not an agent, runs the `npm deprecate` commands from the job summary of the release run.
 
 ### Dry run
@@ -77,6 +77,24 @@ channel = "stable"
 targets = ["wasm32-unknown-unknown"]
 ```
 
+## Cargo registry
+
+Public crates are published to the `pawells` registry, [PhillipAWells/cargo-registry](https://github.com/PhillipAWells/cargo-registry), never to crates.io. The registry builds them from release and dev release tags on its own schedule; the release workflow does not publish them.
+
+- Add the registry to `.cargo/config.toml`, in the publishing project and in each consumer. It needs no token:
+
+  ```toml
+  [registries.pawells]
+  index = "sparse+https://cargo-registry.pragma-once.net/"
+  ```
+
+- Set `publish = ["pawells"]` on each crate to publish and `publish = false` on any other workspace member. List the crate in `sources.json` of the registry.
+- Depend on a crate of another repository with `version` and `registry = "pawells"`, never with `git` or `path`.
+- Let workspace members require each other with `version = "=X.Y.Z"`, next to `path` and `registry`. Update these requirements with the version of a release.
+- Give each published crate directory its own `LICENSE`. Nothing its build needs may lie outside the directory; exclude tests that read files from elsewhere in the repository.
+- Published versions are permanent, metadata and README included. A bad version can only be yanked.
+- When the registry takes in the release `X.Y.Z`, it yanks the dev versions of `X.Y.Z` and lower.
+
 ## Dependencies
 
 - Configure Dependabot for `github-actions`, plus `npm` or `cargo` by project type:
@@ -86,7 +104,7 @@ targets = ["wasm32-unknown-unknown"]
   - Ignore the baseline reusable workflows. Only a baseline sync changes their pin.
 - Turn Dependabot alerts on and security update pull requests off.
 - Fix a vulnerability through `dev`, or through a hotfix when urgent.
-- Check Cargo Git dependencies on your own repositories for newer tags with `git ls-remote`, including those in `workspace.dependencies`. Report any repository you cannot read as not checked.
+- Use no Cargo Git dependency on a public repository of your own; use the [Cargo registry](#cargo-registry). Check those on private repositories for newer tags with `git ls-remote`, including those in `workspace.dependencies`. Report any repository you cannot read as not checked.
 
 ## Security
 

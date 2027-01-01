@@ -8,9 +8,9 @@ This repository is public. It must never contain private information, private re
 | --- | --- | --- |
 | Shared files, `init`, `sync`, `status`, hand-edit checks | 1 | Released in `v0.1.0` (sections 1 to 14) |
 | CI and maintenance workflows, Dependabot, repository settings, `fleet` | 2 | Released in `v0.1.1` (sections 10, 11 and 15) |
-| Release workflows, publish gate, cleanup, pilot fixes | 3 | Ships in `v0.2.0` (sections 10 to 16) |
+| Release workflows, publish gate, cleanup, pilot fixes | 3 | Released in `v0.2.0` (sections 10 to 16) |
 
-This document describes `v0.2.0`.
+This document describes `v0.2.1`.
 
 ## 1. Requirements and layout
 
@@ -968,7 +968,7 @@ These apply to every project. Core rules are in the `AGENTS.md` block; detail is
 
 - Do not commit on `main` or `dev`, except the first commit of a new repository. Work on `feature/`, `fix/` or `hotfix/` branches in worktrees, off `dev` (`hotfix/` off `main`).
 - Merge commits only. Merge hotfixes into `main` and `dev`. Remove merged branches and worktrees.
-- Only a commit that passed CI goes into `main`. Contributors other than code owners use pull requests.
+- Only a commit that passed CI goes into `main`, and only with the maintainer's explicit approval each time. Contributors other than code owners use pull requests.
 - Conventional Commits. No AI attribution or contributor credits.
 - `sh scripts/check.sh` passes before pushing. Never `--no-verify`, force-push or `git add -A`.
 - Create release or dev release tags only when asked.
@@ -1000,7 +1000,7 @@ These apply to every project. Core rules are in the `AGENTS.md` block; detail is
 
 Per-project CI options (runner, system packages) in `.baseline.json`; automatic branch-protection fallback; shared TypeScript and lint presets; asserting `Cargo.toml` fields; container registry cleanup automation; deployment; Rust binary assets; Yarn caching; Dependabot cooldown; CI and release tokens for private-to-private dependencies; automatic merge of syncs; scheduling `fleet`; a GitHub environment with approval in front of publishing.
 
-Publishing crates to the maintainer's own static registry (GitHub Pages for public, a storage bucket for private) is possible later work. Nothing here blocks it: it is another job after `test`, the version rule already covers every crate, and dev stamping would then also apply to `Cargo.toml`.
+Public crates go to the maintainer's static registry, [PhillipAWells/cargo-registry](https://github.com/PhillipAWells/cargo-registry). It builds them from the release tags on its own schedule and stamps dev versions itself, so the release workflow has no crate job. `docs/CONVENTIONS.md` has the rules for projects. Deferred: a registry for private crates, and checking these rules in `scripts/check-manifest.mjs`.
 
 ## 18. Not verified
 
