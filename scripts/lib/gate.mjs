@@ -62,6 +62,8 @@ function reportMissing(name, file, access) {
   console.log(`${name}: not found on npm (${unsure}; if it exists, get access instead).`);
   console.log(`  Publish it once by hand, with version 0.0.0 (suggested) in ${file}, from its directory:`);
   console.log(`    npm publish --access ${access}`);
+  console.log('  If npm refuses 0.0.0 because the name had versions that were unpublished, use the next');
+  console.log('  patch version after the highest of them.');
   console.log('  Then run gate again.');
 }
 

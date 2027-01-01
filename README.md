@@ -140,7 +140,7 @@ node scripts/baseline.mjs gate ../my-project
 For each publishable package (not `"private": true`), it reports one of:
 
 - **Exists on npm:** it prints the `npm trust github` and `npm trust list` commands to run. It cannot see whether trusted publishing is configured, so confirm that yourself. A package has one trusted publisher; replace one that names another repository or file.
-- **Not found:** publish it once by hand (suggested version `0.0.0`), then run `gate` again. npm also answers this for a private package that your login cannot access.
+- **Not found:** publish it once by hand (suggested version `0.0.0`), then run `gate` again. For a name whose versions were all unpublished, npm can refuse `0.0.0` with `E409 Failed to save packument`; use the next patch version after the highest old one. `https://registry.npmjs.org/<name>` lists the old versions under `time.unpublished.versions`. npm also answers this for a private package that your login cannot access.
 - **Not checked:** npm failed, for example because you are not logged in.
 
 It also warns when `release.yml` is missing or npm is too old for `npm trust`. It exits with 0 when every package exists, or when there is nothing to publish.
@@ -278,7 +278,7 @@ This is for an adopted project. All packages of a repository share one version. 
 Before the first release, note:
 
 - Anyone with write access to a repository can publish its packages: trusted publishing checks the name of the workflow file, not who edits it.
-- Publish the first version of a package by hand as `0.0.0`, never as a real release version. The workflow skips a version that is already published.
+- Publish the first version of a package by hand as `0.0.0` (or, for a name that was unpublished, the next patch version after its highest old one), never as a real release version. The workflow skips a version that is already published.
 - `publishConfig` may hold only `access`. Overrides such as `main`, `exports` and `bin` are not supported.
 - Private npm or Git dependencies are not supported in releases.
 - A runner that needs a proxy to reach npm cannot publish.

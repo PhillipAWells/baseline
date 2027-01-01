@@ -91,6 +91,7 @@ describe('gate', () => {
     assert.match(out, /also answers 404/);
     assert.match(out, /version 0\.0\.0/);
     assert.match(out, /npm publish --access public/);
+    assert.match(out, /versions that were unpublished, use the next\s+patch version/);
     assert.doesNotMatch(out, /npm trust|secret-detail/);
   });
 
